@@ -1,0 +1,33 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "everview": {
+      "type": "streamable-http",
+      "url": "https://api.everview.ai/mcp/agent",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "client": {
+              "mode": "provided",
+              "clientId": "everview-codex",
+              "tokenEndpointAuthMethod": "none"
+            },
+            "authorizationUrl": "https://auth.everview.ai/oauth/authorize",
+            "tokenUrl": "https://auth.everview.ai/oauth/token",
+            "baseScopes": [
+              "agent:session"
+            ]
+          }
+        }
+      }
+    },
+    "everview-forge": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/dist/forge-bridge.mjs"
+      ]
+    }
+  }
+}

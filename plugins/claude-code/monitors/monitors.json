@@ -1,0 +1,8 @@
+[
+  {
+    "name": "everview-wake",
+    "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/wake.mjs\"",
+    "description": "Wakes this session when Everview assigns, pauses, resumes or answers its task.",
+    "when": "on-skill-invoke:work"
+  }
+]

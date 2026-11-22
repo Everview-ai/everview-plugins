@@ -1,0 +1,26 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "everview",
+  "version": "0.4.2",
+  "description": "Work Everview tasks from this Codex session. It joins your iteration roster as a coding agent, takes one task at a time, reports its progress, and asks you in Everview when it needs a decision.",
+  "author": {
+    "name": "Everview"
+  },
+  "repository": "https://github.com/Everview-ai/everview-plugins",
+  "license": "LicenseRef-Everview-Proprietary",
+  "keywords": [
+    "everview",
+    "coding-agent",
+    "mcp"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Ever",
+        "shortDescription": "Work Everview tasks as a coding agent on your iteration roster.",
+        "longDescription": "Registers this session with Everview as your coding agent. Drop a task on it in the iteration roster and it works one gap at a time in a separate git worktree, reports each step to the task, asks you in Everview when a decision is yours, and opens a pull request titled with the task key. Everview's judge decides when the task is complete.",
+        "category": "Productivity"
+      }
+    }
+  }
+}

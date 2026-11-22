@@ -1,0 +1,15 @@
+{
+  "name": "everview",
+  "owner": {
+    "name": "Everview"
+  },
+  "description": "Everview's plugins for Claude Code: Ever, Everview's agent.",
+  "plugins": [
+    {
+      "name": "everview",
+      "source": "./plugins/claude-code",
+      "description": "Work Everview tasks from Claude Code, as a coding agent on your iteration roster.",
+      "category": "productivity"
+    }
+  ]
+}

@@ -1,0 +1,130 @@
+{
+  "schemaVersion": 2,
+  "planRunId": "<the run id from everview_agent_plan_start>",
+  "draftVersion": 1,
+  "title": "Add CSV export to the Reports page",
+  "summary": "Three tasks under the existing Reporting L0: an export endpoint, the Reports page button, and a regression test pass. All fit Sprint 22.",
+  "l0": {
+    "mode": "existing",
+    "projectId": "proj-reporting-7a1",
+    "rationale": "The Reporting project already owns the Reports page and its API."
+  },
+  "nodes": [],
+  "tasks": [
+    {
+      "ref": "t1",
+      "kind": "task",
+      "title": "Export endpoint returns the filtered report as CSV",
+      "description": "GET /reports/:id/export?format=csv honours the page filters.",
+      "parentProjectId": "proj-reporting-7a1",
+      "taskTypeId": "tt-story",
+      "estimate": {
+        "points": 3,
+        "basis": "similar_work",
+        "confidence": "medium",
+        "similarTaskIds": [
+          "task-1182",
+          "task-1240"
+        ]
+      },
+      "dependsOn": [],
+      "assigneeSuggestions": [
+        {
+          "userId": "user-ana",
+          "score": 0.82,
+          "basis": "capacity_and_history",
+          "similarTaskIds": [
+            "task-1182"
+          ]
+        }
+      ]
+    },
+    {
+      "ref": "t2",
+      "kind": "task",
+      "title": "Reports page: Export CSV button",
+      "description": "Button calls the endpoint and downloads the file.",
+      "parentProjectId": "proj-reporting-7a1",
+      "taskTypeId": "tt-story",
+      "estimate": {
+        "points": 2,
+        "basis": "similar_work",
+        "confidence": "medium",
+        "similarTaskIds": [
+          "task-1301"
+        ]
+      },
+      "dependsOn": [
+        "t1"
+      ],
+      "assigneeSuggestions": [
+        {
+          "userId": "user-ben",
+          "score": 0.74,
+          "basis": "history"
+        }
+      ]
+    },
+    {
+      "ref": "t3",
+      "kind": "task",
+      "title": "Regression pass on report filters with export",
+      "description": "",
+      "parentProjectId": "proj-reporting-7a1",
+      "estimate": {
+        "points": null,
+        "basis": "median_default",
+        "confidence": "low"
+      },
+      "dependsOn": [
+        "t1",
+        "t2"
+      ],
+      "externalDependsOn": [
+        {
+          "taskId": "task-1377",
+          "reason": "Filter refactor must land first."
+        }
+      ],
+      "assigneeSuggestions": []
+    }
+  ],
+  "assumptions": [
+    "The export uses the same permission check as viewing the report."
+  ],
+  "risks": [
+    {
+      "text": "Large reports may time out without streaming.",
+      "severity": "medium",
+      "taskRefs": [
+        "t1"
+      ]
+    }
+  ],
+  "dataGaps": [],
+  "provenance": {
+    "modelId": "<your exact model id>",
+    "generatedAt": "2026-10-25T14:03:11Z",
+    "segments": [
+      "start"
+    ],
+    "toolCalls": [
+      {
+        "tool": "everview_plan_context_get",
+        "count": 1
+      },
+      {
+        "tool": "everview_plan_placement_preview",
+        "count": 1
+      },
+      {
+        "tool": "everview_person_work_history",
+        "count": 2
+      }
+    ],
+    "bmad": {
+      "version": "6.12.1",
+      "integrity": "sha512-B3HZ0HXmaKSWYh/+JkL8iP778q3pviqWHmAn0WJJqeSeH50wh7WUuvJk1noB4Qq1FqJrfDb4jLFCpHk8NZFKXw=="
+    }
+  }
+}

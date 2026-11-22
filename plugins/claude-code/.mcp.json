@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "everview": {
+      "type": "http",
+      "url": "${EVERVIEW_MCP_URL:-https://api.everview.ai/mcp/agent}",
+      "oauth": {
+        "clientId": "everview-claude-code",
+        "scopes": "agent:session"
+      }
+    },
+    "everview-forge": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/dist/forge-bridge.mjs"
+      ],
+      "env": {
+        "EVERVIEW_MCP_URL": "${EVERVIEW_MCP_URL:-https://api.everview.ai/mcp/agent}"
+      }
+    }
+  }
+}
