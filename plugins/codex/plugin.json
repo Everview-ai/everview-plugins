@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "everview",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Work Everview tasks from this Codex session. It joins your iteration roster as a coding agent, takes one task at a time, reports its progress, and asks you in Everview when it needs a decision.",
   "author": {
     "name": "Everview"

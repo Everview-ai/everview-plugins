@@ -118,6 +118,12 @@ your reasoning effort (`low`, `medium`, `high`, `xhigh` or `max`).
   - **Progress, questions:** `everview_agent_progress` and `everview_agent_ask` with the handle, instead of
     `everview_agent_progress_report` and a `question` blocker. A consent blocker (MCP error -32042) is raised as in
     step 6.
+  - **The work is already done** (a merged pull request in one of the item's repositories already does what the item
+    asks): do not finish with `no_change`. Deliver that change with `everview_agent_deliver`: the handle, `existingChange:
+    {repo: 'owner/name', number}`, a `deliveryId`, and a short `title` and `markdown` that name the pull request and the
+    test that shows each acceptance criterion is met. The Judge then checks the item against it. Then finish with
+    `delivered`. Refused `deliver_change_not_the_items_repo`, `deliver_change_not_found` or `deliver_change_not_merged`:
+    the change can't stand for this item; say why in the item (`everview_agent_ask`) instead of guessing.
   - **Step 8:** call `everview_agent_check` first and close what it lists as unmet, or say why it can't be closed. Then
     call `everview_agent_finish` with the handle, `outcome` (`delivered` when you opened the pull request or delivered
     the document, else `no_change` or `gave_up`) and a summary that names the pull request URL. Then call
