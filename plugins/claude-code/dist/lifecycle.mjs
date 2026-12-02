@@ -15,7 +15,10 @@ function isWatchSnapshot(v) {
   const questionsOk = s.questionsWaiting === void 0 || Number.isInteger(s.questionsWaiting) && s.questionsWaiting >= 0;
   const bd = s.binding;
   const bindingOk = bd === void 0 || !!bd && typeof bd === "object" && ["bound", "unsourced", "choose", "unbound"].includes(bd.state) && (bd.state !== "unbound" || ["agent_removed", "stopped"].includes(bd.reason) && (bd.agentName === void 0 || typeof bd.agentName === "string"));
-  return queuedOk && questionsOk && bindingOk && Number.isInteger(s.stateVersion) && s.stateVersion >= 0 && typeof s.paused === "boolean" && stateOk && assignmentOk && answersOk && consentOk && heldOk;
+  const fg = s.forge;
+  const nonNeg = (v2) => Number.isInteger(v2) && v2 >= 0;
+  const forgeOk = fg === void 0 || !!fg && typeof fg === "object" && typeof fg.conversationId === "string" && fg.conversationId.length > 0 && fg.conversationId.length <= 200 && nonNeg(fg.epoch) && nonNeg(fg.pending) && nonNeg(fg.newTurns);
+  return forgeOk && queuedOk && questionsOk && bindingOk && Number.isInteger(s.stateVersion) && s.stateVersion >= 0 && typeof s.paused === "boolean" && stateOk && assignmentOk && answersOk && consentOk && heldOk;
 }
 function closeUrlOf(watchUrl) {
   return watchUrl.replace(/\/watch$/, "/close");
@@ -65,6 +68,25 @@ var PLAN_TOOLS = [
   "everview_agent_blocker_answer_get",
   "everview_agent_run_finish"
 ];
+var FORGE_CONVERSATION_DOORS = [
+  "everview_forge_start",
+  "everview_forge_conversations",
+  "everview_forge_inbox",
+  "everview_forge_answer",
+  "everview_forge_detach"
+];
+var FORGE_INTAKE_DOORS = [
+  "everview_forge_identify",
+  "everview_forge_ask",
+  "everview_forge_summary",
+  "everview_forge_proceed",
+  "everview_forge_file",
+  "everview_forge_run_get"
+];
+var FORGE_DOORS = [...FORGE_CONVERSATION_DOORS, ...FORGE_INTAKE_DOORS];
+var FORGE_DETACHED = "detached";
+var FORGE_TURN_TEXT_MAX = 8e3;
+var FORGE_TURN_KEY_MAX = 200;
 var AGENT_TOOLS = [...PLAN_TOOLS];
 function claudeCodeToolName(tool) {
   const safe = (s) => s.replace(/[^A-Za-z0-9_-]/g, "_");
@@ -131,6 +153,14 @@ var SHARE_COPY = Object.freeze({
   // Share onboarding (0.9.0, R147): the session's agent was removed, so the session is no longer bound to it.
   "MON-9": "Everview: ‹agent› was removed, so this session is no longer an agent. Run /ever to source one."
 });
+var FORGE_COPY = Object.freeze({
+  "MON-10": "Everview: messages from the Ever panel waiting for this Forge conversation: ‹n›",
+  "FORGE-1": "Everview: ‹session› holds this Forge conversation now, so this session stopped copying it to Everview.",
+  "FORGE-2": "Everview: this session lost its link to the Forge conversation, so it stopped copying it to Everview. Run /everview:forge to continue it."
+});
+function fill(text, values) {
+  return text.replace(/‹([A-Za-z]+)›/g, (m, k) => values[k] ?? m);
+}
 
 // packages/client/src/hooks/state.ts
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -262,6 +292,141 @@ async function sendHeartbeat(request, fetchImpl) {
   return { sent: false, reason: r.kind === "unauthorized" ? "unauthorized" : r.reason };
 }
 
+// packages/client/src/hooks/forge.ts
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+var TURN_POST_TIMEOUT_MS = 3e3;
+var POSTS_PER_HOOK = 6;
+var SPOOL_MAX = 500;
+function turnText(text) {
+  if (typeof text !== "string") return null;
+  const t = text.trim();
+  return t ? t.slice(0, FORGE_TURN_TEXT_MAX) : null;
+}
+function finalReply(input, readTail = tailOf) {
+  const direct = turnText(input.last_assistant_message);
+  if (direct) return direct;
+  if (typeof input.transcript_path !== "string" || !input.transcript_path) return null;
+  const tail = readTail(input.transcript_path);
+  return tail ? turnText(lastAssistantText(tail)) : null;
+}
+function lastAssistantText(jsonl) {
+  const texts = [];
+  const lines = jsonl.split("\n").filter((l) => l.trim());
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    let e;
+    try {
+      e = JSON.parse(lines[i]);
+    } catch {
+      continue;
+    }
+    if (e.type !== "assistant") {
+      if (e.type === "user") break;
+      continue;
+    }
+    const content = e.message?.content;
+    const blocks = Array.isArray(content) ? content : [];
+    if (blocks.some((b) => b && b.type === "tool_use")) break;
+    const t = blocks.filter((b) => b && b.type === "text" && typeof b.text === "string").map((b) => b.text).join("\n\n");
+    if (t) texts.unshift(t);
+  }
+  return texts.length ? texts.join("\n\n") : null;
+}
+function tailOf(path) {
+  let fd = null;
+  try {
+    fd = openSync(path, "r");
+    const size = fstatSync(fd).size;
+    const len = Math.min(size, 512 * 1024);
+    const buf = Buffer.alloc(len);
+    readSync(fd, buf, 0, len, size - len);
+    return buf.toString("utf8");
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
+function turnsUrlOf(s, base) {
+  return watchUrlOf(s, base).replace(/\/watch$/, "/forge/turns");
+}
+async function postTurn(url, token, turn, fetchImpl) {
+  const f = fetchImpl ?? globalThis.fetch;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TURN_POST_TIMEOUT_MS);
+  try {
+    const res = await f(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ conversationId: turn.conversationId, epoch: turn.epoch, role: turn.role, text: turn.text, key: turn.key, at: turn.at }),
+      signal: ctrl.signal
+    });
+    if (res.status === 200) return { kind: "accepted" };
+    if (res.status === 401 || res.status === 403) return { kind: "unauthorized" };
+    const body = await res.json().catch(() => null);
+    if (res.status === 409 && body?.code === FORGE_DETACHED) return { kind: "detached", attachedTo: typeof body.attachedTo === "string" ? body.attachedTo : null };
+    if (res.status === 429) {
+      const ra = Number(body?.retryAfter);
+      return { kind: "rate-limited", retryAfterS: Number.isFinite(ra) && ra > 0 ? Math.min(ra, 300) : 5 };
+    }
+    return { kind: "failed" };
+  } catch {
+    return { kind: "failed" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function copyTurn(path, turn, opts) {
+  const none = { queued: false, posted: 0, left: 0, detached: false };
+  const first = readState(path);
+  if (!first?.forge || !first.sessionId || !first.watchToken) return none;
+  let queued = false;
+  let key;
+  if (turn) {
+    const f = first.forge;
+    key = `${first.claudeSessionId}:${f.seq}`.slice(0, FORGE_TURN_KEY_MAX);
+    const item = { ...turn, key, at: new Date(opts.now).toISOString(), conversationId: f.conversationId, epoch: f.epoch };
+    writeState(path, { ...first, forge: { ...f, seq: f.seq + 1, spool: [...f.spool, item].slice(-SPOOL_MAX) } });
+    queued = true;
+  }
+  const s = readState(path);
+  if (!s?.forge || !s.sessionId || !s.watchToken) return { ...none, queued, ...key ? { key } : {} };
+  if (s.forge.retryAt && Date.parse(s.forge.retryAt) > opts.now) return { ...none, queued, left: s.forge.spool.length, ...key ? { key } : {} };
+  const url = turnsUrlOf(s, apiBase(opts.env));
+  let posted = 0;
+  for (const item of s.forge.spool.slice(0, POSTS_PER_HOOK)) {
+    const r = await postTurn(url, s.watchToken, item, opts.fetch);
+    const latest = readState(path);
+    if (!latest?.forge) return { queued, posted, left: 0, detached: false, ...key ? { key } : {} };
+    if (r.kind === "accepted") {
+      posted += 1;
+      writeState(path, { ...latest, forge: { ...latest.forge, spool: latest.forge.spool.filter((t) => t.key !== item.key), retryAt: null } });
+      continue;
+    }
+    if (r.kind === "detached" || r.kind === "unauthorized") {
+      const notice = r.kind === "detached" && r.attachedTo ? fill(FORGE_COPY["FORGE-1"], { session: r.attachedTo }) : FORGE_COPY["FORGE-2"];
+      writeState(path, { ...latest, forge: null, forgeNotice: notice });
+      return { queued, posted, left: 0, detached: true };
+    }
+    if (r.kind === "rate-limited") {
+      writeState(path, { ...latest, forge: { ...latest.forge, retryAt: new Date(opts.now + r.retryAfterS * 1e3).toISOString() } });
+    }
+    break;
+  }
+  return { queued, posted, left: readState(path)?.forge?.spool.length ?? 0, detached: false, ...key ? { key } : {} };
+}
+function takeNotice(path) {
+  const s = readState(path);
+  if (!s?.forgeNotice) return null;
+  writeState(path, { ...s, forgeNotice: null });
+  return s.forgeNotice;
+}
+function turnKeyLine(key) {
+  return `Everview turn key for this message: ${key}`;
+}
+function promptContext(line) {
+  return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: line } };
+}
+
 // packages/client/src/hooks/main.ts
 import { readFileSync as readFileSync2, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -324,8 +489,15 @@ async function run({ stdin, env, now, send, fetch }) {
     case "PostToolUseFailure":
     case "Stop":
     case "UserPromptSubmit": {
-      if (!readState(path)?.awaitingLocalApproval) return { event, wrote: false, heartbeat: "none" };
-      return { event, ...await persist(path, (s) => applyApprovalSettled(s), opts) };
+      const settled = readState(path)?.awaitingLocalApproval ? { event, ...await persist(path, (s) => applyApprovalSettled(s), opts) } : { event, wrote: false, heartbeat: "none" };
+      if (event === "PostToolUseFailure") return settled;
+      const prompt = event === "UserPromptSubmit";
+      const earlier = prompt ? takeNotice(path) : null;
+      const text = prompt ? turnText(input.prompt) : finalReply(input);
+      const copy = await copyTurn(path, text ? { role: prompt ? "user" : "assistant", text } : null, { env, now, ...fetch ? { fetch } : {} });
+      const notice = earlier ?? (prompt && copy.detached ? takeNotice(path) : null);
+      const lines = [notice, prompt && copy.key && !copy.detached ? turnKeyLine(copy.key) : null].filter((l) => !!l);
+      return { ...settled, copy, ...lines.length ? { output: JSON.stringify(promptContext(lines.join("\n"))) } : {} };
     }
     case "SessionEnd": {
       const s = readState(path);
@@ -339,7 +511,8 @@ async function run({ stdin, env, now, send, fetch }) {
   }
 }
 runMain(import.meta.url, async (io) => {
-  await run({ stdin: io.stdin(), env: process.env, now: Date.now() });
+  const r = await run({ stdin: io.stdin(), env: process.env, now: Date.now() });
+  if (r.output) io.out(r.output);
   return 0;
 });
 export {

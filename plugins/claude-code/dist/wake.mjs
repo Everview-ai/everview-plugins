@@ -17,6 +17,22 @@ var PLAN_TOOLS = [
   "everview_agent_blocker_answer_get",
   "everview_agent_run_finish"
 ];
+var FORGE_CONVERSATION_DOORS = [
+  "everview_forge_start",
+  "everview_forge_conversations",
+  "everview_forge_inbox",
+  "everview_forge_answer",
+  "everview_forge_detach"
+];
+var FORGE_INTAKE_DOORS = [
+  "everview_forge_identify",
+  "everview_forge_ask",
+  "everview_forge_summary",
+  "everview_forge_proceed",
+  "everview_forge_file",
+  "everview_forge_run_get"
+];
+var FORGE_DOORS = [...FORGE_CONVERSATION_DOORS, ...FORGE_INTAKE_DOORS];
 var AGENT_TOOLS = [...PLAN_TOOLS];
 function claudeCodeToolName(tool) {
   const safe = (s) => s.replace(/[^A-Za-z0-9_-]/g, "_");
@@ -84,6 +100,11 @@ var SHARE_COPY = Object.freeze({
   // Share onboarding (0.9.0, R147): the session's agent was removed, so the session is no longer bound to it.
   "MON-9": "Everview: ‹agent› was removed, so this session is no longer an agent. Run /ever to source one."
 });
+var FORGE_COPY = Object.freeze({
+  "MON-10": "Everview: messages from the Ever panel waiting for this Forge conversation: ‹n›",
+  "FORGE-1": "Everview: ‹session› holds this Forge conversation now, so this session stopped copying it to Everview.",
+  "FORGE-2": "Everview: this session lost its link to the Forge conversation, so it stopped copying it to Everview. Run /everview:forge to continue it."
+});
 function fill(text, values) {
   return text.replace(/‹([A-Za-z]+)›/g, (m, k) => values[k] ?? m);
 }
@@ -120,7 +141,10 @@ function isWatchSnapshot(v) {
   const questionsOk = s.questionsWaiting === void 0 || Number.isInteger(s.questionsWaiting) && s.questionsWaiting >= 0;
   const bd = s.binding;
   const bindingOk = bd === void 0 || !!bd && typeof bd === "object" && ["bound", "unsourced", "choose", "unbound"].includes(bd.state) && (bd.state !== "unbound" || ["agent_removed", "stopped"].includes(bd.reason) && (bd.agentName === void 0 || typeof bd.agentName === "string"));
-  return queuedOk && questionsOk && bindingOk && Number.isInteger(s.stateVersion) && s.stateVersion >= 0 && typeof s.paused === "boolean" && stateOk && assignmentOk && answersOk && consentOk && heldOk;
+  const fg = s.forge;
+  const nonNeg = (v2) => Number.isInteger(v2) && v2 >= 0;
+  const forgeOk = fg === void 0 || !!fg && typeof fg === "object" && typeof fg.conversationId === "string" && fg.conversationId.length > 0 && fg.conversationId.length <= 200 && nonNeg(fg.epoch) && nonNeg(fg.pending) && nonNeg(fg.newTurns);
+  return forgeOk && queuedOk && questionsOk && bindingOk && Number.isInteger(s.stateVersion) && s.stateVersion >= 0 && typeof s.paused === "boolean" && stateOk && assignmentOk && answersOk && consentOk && heldOk;
 }
 async function watchCall(url, token, body, opts) {
   const f = opts.fetch ?? globalThis.fetch;
@@ -280,6 +304,9 @@ function announce(prev, next, announced) {
   if (b?.state === "unbound" && b.reason === "agent_removed" && prev?.binding?.state !== "unbound") {
     lines.push(fill(SHARE_COPY["MON-9"], { agent: b.agentName ?? "This session's agent" }));
   }
+  const fp = next.forge?.pending ?? 0;
+  const prevPending = prev?.forge && prev.forge.conversationId === next.forge?.conversationId ? prev.forge.pending : 0;
+  if (fp > 0 && fp > prevPending) lines.push(fill(FORGE_COPY["MON-10"], { n: String(fp) }));
   next.answers.filter((a) => a.state !== "open" && !seen.has(`answer:${a.blockerId}`)).forEach((a) => {
     lines.push(fill(MONITOR_COPY["MON-2"], { blocker: a.blockerId }));
     seen.add(`answer:${a.blockerId}`);

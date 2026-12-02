@@ -14,6 +14,29 @@ var PLAN_TOOLS = [
   "everview_agent_blocker_answer_get",
   "everview_agent_run_finish"
 ];
+var FORGE_CONVERSATION_DOORS = [
+  "everview_forge_start",
+  "everview_forge_conversations",
+  "everview_forge_inbox",
+  "everview_forge_answer",
+  "everview_forge_detach"
+];
+var FORGE_INTAKE_DOORS = [
+  "everview_forge_identify",
+  "everview_forge_ask",
+  "everview_forge_summary",
+  "everview_forge_proceed",
+  "everview_forge_file",
+  "everview_forge_run_get"
+];
+var FORGE_DOORS = [...FORGE_CONVERSATION_DOORS, ...FORGE_INTAKE_DOORS];
+var FORGE_DETACHED = "detached";
+var FORGE_TURN_KEY_MAX = 200;
+function forgeDoorOf(hostToolName) {
+  if (typeof hostToolName !== "string") return null;
+  const m = /^mcp__(?:plugin_everview_everview|everview)__(everview_forge_[a-z_]+)$/.exec(hostToolName);
+  return m && FORGE_DOORS.includes(m[1]) ? m[1] : null;
+}
 var AGENT_TOOLS = [...PLAN_TOOLS];
 function claudeCodeToolName(tool) {
   const safe = (s) => s.replace(/[^A-Za-z0-9_-]/g, "_");
@@ -72,7 +95,10 @@ function isWatchSnapshot(v) {
   const questionsOk = s.questionsWaiting === void 0 || Number.isInteger(s.questionsWaiting) && s.questionsWaiting >= 0;
   const bd = s.binding;
   const bindingOk = bd === void 0 || !!bd && typeof bd === "object" && ["bound", "unsourced", "choose", "unbound"].includes(bd.state) && (bd.state !== "unbound" || ["agent_removed", "stopped"].includes(bd.reason) && (bd.agentName === void 0 || typeof bd.agentName === "string"));
-  return queuedOk && questionsOk && bindingOk && Number.isInteger(s.stateVersion) && s.stateVersion >= 0 && typeof s.paused === "boolean" && stateOk && assignmentOk && answersOk && consentOk && heldOk;
+  const fg = s.forge;
+  const nonNeg = (v2) => Number.isInteger(v2) && v2 >= 0;
+  const forgeOk = fg === void 0 || !!fg && typeof fg === "object" && typeof fg.conversationId === "string" && fg.conversationId.length > 0 && fg.conversationId.length <= 200 && nonNeg(fg.epoch) && nonNeg(fg.pending) && nonNeg(fg.newTurns);
+  return forgeOk && queuedOk && questionsOk && bindingOk && Number.isInteger(s.stateVersion) && s.stateVersion >= 0 && typeof s.paused === "boolean" && stateOk && assignmentOk && answersOk && consentOk && heldOk;
 }
 async function watchCall(url, token, body, opts) {
   const f = opts.fetch ?? globalThis.fetch;
@@ -121,6 +147,14 @@ var SHARE_COPY = Object.freeze({
   // Share onboarding (0.9.0, R147): the session's agent was removed, so the session is no longer bound to it.
   "MON-9": "Everview: ‹agent› was removed, so this session is no longer an agent. Run /ever to source one."
 });
+var FORGE_COPY = Object.freeze({
+  "MON-10": "Everview: messages from the Ever panel waiting for this Forge conversation: ‹n›",
+  "FORGE-1": "Everview: ‹session› holds this Forge conversation now, so this session stopped copying it to Everview.",
+  "FORGE-2": "Everview: this session lost its link to the Forge conversation, so it stopped copying it to Everview. Run /everview:forge to continue it."
+});
+function fill(text, values) {
+  return text.replace(/‹([A-Za-z]+)›/g, (m, k) => values[k] ?? m);
+}
 
 // packages/client/src/hooks/state.ts
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -300,6 +334,103 @@ async function sendHeartbeat(request, fetchImpl) {
   return { sent: false, reason: r.kind === "unauthorized" ? "unauthorized" : r.reason };
 }
 
+// packages/client/src/hooks/forge.ts
+var TURN_POST_TIMEOUT_MS = 3e3;
+var POSTS_PER_HOOK = 6;
+var SPOOL_MAX = 500;
+function startedLink(out) {
+  if (!out || typeof out.conversationId !== "string" || !out.conversationId) return null;
+  if (typeof out.epoch !== "number" || !Number.isInteger(out.epoch) || out.epoch < 0) return null;
+  return { conversationId: out.conversationId, epoch: out.epoch };
+}
+function applyForgeToolResult(s, input) {
+  const door = forgeDoorOf(input.tool_name);
+  if (!door || !s || !s.sessionId) return s;
+  if (refusalIn(input.tool_response, [FORGE_DETACHED])) return { ...s, forge: null };
+  const failed = !!input.tool_response && typeof input.tool_response === "object" && input.tool_response.isError === true;
+  if (failed) return s;
+  if (door === "everview_forge_start") {
+    const link = startedLink(toolResultJson(input.tool_response));
+    if (!link) return s;
+    const same = s.forge && s.forge.conversationId === link.conversationId;
+    return {
+      ...s,
+      forge: { ...link, seq: s.forge?.seq ?? 0, spool: same ? s.forge.spool : s.forge?.spool ?? [], retryAt: null },
+      forgeNotice: null
+    };
+  }
+  if (door === "everview_forge_detach") return { ...s, forge: null };
+  return s;
+}
+function turnsUrlOf(s, base) {
+  return watchUrlOf(s, base).replace(/\/watch$/, "/forge/turns");
+}
+async function postTurn(url, token, turn, fetchImpl) {
+  const f = fetchImpl ?? globalThis.fetch;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TURN_POST_TIMEOUT_MS);
+  try {
+    const res = await f(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ conversationId: turn.conversationId, epoch: turn.epoch, role: turn.role, text: turn.text, key: turn.key, at: turn.at }),
+      signal: ctrl.signal
+    });
+    if (res.status === 200) return { kind: "accepted" };
+    if (res.status === 401 || res.status === 403) return { kind: "unauthorized" };
+    const body = await res.json().catch(() => null);
+    if (res.status === 409 && body?.code === FORGE_DETACHED) return { kind: "detached", attachedTo: typeof body.attachedTo === "string" ? body.attachedTo : null };
+    if (res.status === 429) {
+      const ra = Number(body?.retryAfter);
+      return { kind: "rate-limited", retryAfterS: Number.isFinite(ra) && ra > 0 ? Math.min(ra, 300) : 5 };
+    }
+    return { kind: "failed" };
+  } catch {
+    return { kind: "failed" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function copyTurn(path, turn, opts) {
+  const none = { queued: false, posted: 0, left: 0, detached: false };
+  const first = readState(path);
+  if (!first?.forge || !first.sessionId || !first.watchToken) return none;
+  let queued = false;
+  let key;
+  if (turn) {
+    const f = first.forge;
+    key = `${first.claudeSessionId}:${f.seq}`.slice(0, FORGE_TURN_KEY_MAX);
+    const item = { ...turn, key, at: new Date(opts.now).toISOString(), conversationId: f.conversationId, epoch: f.epoch };
+    writeState(path, { ...first, forge: { ...f, seq: f.seq + 1, spool: [...f.spool, item].slice(-SPOOL_MAX) } });
+    queued = true;
+  }
+  const s = readState(path);
+  if (!s?.forge || !s.sessionId || !s.watchToken) return { ...none, queued, ...key ? { key } : {} };
+  if (s.forge.retryAt && Date.parse(s.forge.retryAt) > opts.now) return { ...none, queued, left: s.forge.spool.length, ...key ? { key } : {} };
+  const url = turnsUrlOf(s, apiBase(opts.env));
+  let posted = 0;
+  for (const item of s.forge.spool.slice(0, POSTS_PER_HOOK)) {
+    const r = await postTurn(url, s.watchToken, item, opts.fetch);
+    const latest = readState(path);
+    if (!latest?.forge) return { queued, posted, left: 0, detached: false, ...key ? { key } : {} };
+    if (r.kind === "accepted") {
+      posted += 1;
+      writeState(path, { ...latest, forge: { ...latest.forge, spool: latest.forge.spool.filter((t) => t.key !== item.key), retryAt: null } });
+      continue;
+    }
+    if (r.kind === "detached" || r.kind === "unauthorized") {
+      const notice = r.kind === "detached" && r.attachedTo ? fill(FORGE_COPY["FORGE-1"], { session: r.attachedTo }) : FORGE_COPY["FORGE-2"];
+      writeState(path, { ...latest, forge: null, forgeNotice: notice });
+      return { queued, posted, left: 0, detached: true };
+    }
+    if (r.kind === "rate-limited") {
+      writeState(path, { ...latest, forge: { ...latest.forge, retryAt: new Date(opts.now + r.retryAfterS * 1e3).toISOString() } });
+    }
+    break;
+  }
+  return { queued, posted, left: readState(path)?.forge?.spool.length ?? 0, detached: false, ...key ? { key } : {} };
+}
+
 // packages/client/src/hooks/main.ts
 import { readFileSync as readFileSync2, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -342,14 +473,22 @@ async function persist(path, change, opts) {
 }
 
 // packages/client/src/hooks/heartbeat.ts
-async function run({ stdin, env, now, send }) {
+async function run({ stdin, env, now, send, fetch }) {
   const input = JSON.parse(stdin || "{}");
   const dataDir = pluginDataDir(env);
   const path = dataDir ? statePath(dataDir, input.session_id) : null;
   if (!path) return { exitCode: 0, wrote: false, heartbeat: "none" };
   const prev = readState(path);
   if (prev && !prev.sessionId && !applyPostToolUse(prev, input, now).state?.sessionId) return { exitCode: 0, wrote: false, heartbeat: "none" };
-  const r = await persist(path, (s) => applyPostToolUse(s, input, now), { env, now, ...send ? { send } : {} });
+  const change = (s) => {
+    const r2 = applyPostToolUse(s, input, now);
+    return { ...r2, state: applyForgeToolResult(r2.state, input) };
+  };
+  const r = await persist(path, change, { env, now, ...send ? { send } : {} });
+  if (forgeDoorOf(input.tool_name) && (readState(path)?.forge?.spool.length ?? 0) > 0) {
+    const c = await copyTurn(path, null, { env, now, ...fetch ? { fetch } : {} });
+    return { exitCode: 0, ...r, flushed: c.posted };
+  }
   return { exitCode: 0, ...r };
 }
 runMain(import.meta.url, async (io) => (await run({ stdin: io.stdin(), env: process.env, now: Date.now() })).exitCode);

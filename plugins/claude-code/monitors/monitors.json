@@ -4,5 +4,11 @@
     "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/wake.mjs\"",
     "description": "Wakes this session when Everview assigns, pauses, resumes or answers its task.",
     "when": "on-skill-invoke:work"
+  },
+  {
+    "name": "everview-wake-forge",
+    "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/wake.mjs\"",
+    "description": "Wakes this session when the Ever panel writes to its Forge conversation.",
+    "when": "on-skill-invoke:forge"
   }
 ]

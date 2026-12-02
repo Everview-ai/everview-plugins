@@ -29,6 +29,11 @@ var SHARE_COPY = Object.freeze({
   // Share onboarding (0.9.0, R147): the session's agent was removed, so the session is no longer bound to it.
   "MON-9": "Everview: ‹agent› was removed, so this session is no longer an agent. Run /ever to source one."
 });
+var FORGE_COPY = Object.freeze({
+  "MON-10": "Everview: messages from the Ever panel waiting for this Forge conversation: ‹n›",
+  "FORGE-1": "Everview: ‹session› holds this Forge conversation now, so this session stopped copying it to Everview.",
+  "FORGE-2": "Everview: this session lost its link to the Forge conversation, so it stopped copying it to Everview. Run /everview:forge to continue it."
+});
 
 // packages/protocol/src/constants.ts
 var MCP_SERVER = "everview";
@@ -44,6 +49,22 @@ var PLAN_TOOLS = [
   "everview_agent_blocker_answer_get",
   "everview_agent_run_finish"
 ];
+var FORGE_CONVERSATION_DOORS = [
+  "everview_forge_start",
+  "everview_forge_conversations",
+  "everview_forge_inbox",
+  "everview_forge_answer",
+  "everview_forge_detach"
+];
+var FORGE_INTAKE_DOORS = [
+  "everview_forge_identify",
+  "everview_forge_ask",
+  "everview_forge_summary",
+  "everview_forge_proceed",
+  "everview_forge_file",
+  "everview_forge_run_get"
+];
+var FORGE_DOORS = [...FORGE_CONVERSATION_DOORS, ...FORGE_INTAKE_DOORS];
 var AGENT_TOOLS = [...PLAN_TOOLS];
 function claudeCodeToolName(tool) {
   const safe = (s) => s.replace(/[^A-Za-z0-9_-]/g, "_");
