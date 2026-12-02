@@ -82,7 +82,10 @@ recent turns: read them, and carry on from where it stopped).
 - **Proceed:** pass `everview_forge_proceed` the `turnKey` of the user's message that said to go ahead (the "Everview
   turn key for this message" line of that message). Refused `turns_required`: that message was still on its way to
   Everview; call `everview_forge_proceed` once more with the same `turnKey`. Only when that is refused too, ask the user
-  to confirm again.
+  to confirm again. Pass the summary's `version` as `summaryVersion`: it is in `everview_forge_summary`'s answer, or in
+  `everview_forge_run_get`'s `run.forge.summary.version`. Refused `permission_missing`: this session may not create work
+  items yet. Tell the user "Ever: confirm this plan in the Ever panel, at ‹conversationUrl›. This session can't create it
+  yet." and do not call `everview_forge_proceed` again for this summary.
 - **`409 detached`** from any Forge call: another session holds the conversation now (`attachedTo`). Tell the user "Ever:
   ‹attachedTo› holds this Forge conversation now, so this session stopped." and stop.
 
