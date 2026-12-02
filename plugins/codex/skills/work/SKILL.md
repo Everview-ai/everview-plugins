@@ -13,6 +13,8 @@ Your tools are the `everview` MCP server's `everview_agent_*` tools.
 
 ## Rules that always hold
 
+- **Say "iteration", never "sprint".** In your own words a time-boxed period is an iteration ("the next three
+  iterations"). Quote an iteration's name exactly as Everview gives it, even when it says "Sprint" ("Sprint 47").
 - **One gap at a time.** Work only the first actionable gap Everview gives you (step 4). Never reorder the gaps, never
   start a second gap in the same run, and never split the work into parallel tasks (ANEG pillars 2 and 4).
 - **Never mark the task done.** Never change its status and never score a criterion. `everview_agent_run_finish`

@@ -21,6 +21,8 @@ user "Ever: Claude Code is using the claude.ai Ever connector instead of this pl
 
 ## Rules that always hold
 
+- **Say "iteration", never "sprint".** In your own words a time-boxed period is an iteration ("the next three
+  iterations"). Quote an iteration's name exactly as Everview gives it, even when it says "Sprint" ("Sprint 47").
 - **Without a Forge conversation (step 1), every run ends with one of three calls:** `everview_plan_run_ask`,
   `everview_plan_run_submit` or `everview_plan_run_decline`. Never stop without one. If the user stops you first, call
   `everview_plan_run_close`. Everview declines a run that ends without any of these, and tells the person nothing was

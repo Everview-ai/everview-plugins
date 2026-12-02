@@ -1,6 +1,6 @@
 # Everview plugins
 
-Ever, Everview's agent, for Claude Code and Codex (version 0.6.0). You need an Everview account; the plugin signs
+Ever, Everview's agent, for Claude Code and Codex (version 0.6.1). You need an Everview account; the plugin signs
 you in to Everview the first time it runs.
 
 ## Claude Code
