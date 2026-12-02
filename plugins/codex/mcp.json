@@ -16,7 +16,8 @@
             "authorizationUrl": "https://auth.everview.ai/oauth/authorize",
             "tokenUrl": "https://auth.everview.ai/oauth/token",
             "baseScopes": [
-              "agent:session"
+              "agent:session",
+              "forge:write"
             ]
           }
         }

@@ -5,7 +5,7 @@
       "url": "${EVERVIEW_MCP_URL:-https://api.everview.ai/mcp/agent}",
       "oauth": {
         "clientId": "everview-claude-code",
-        "scopes": "agent:session"
+        "scopes": "agent:session forge:write"
       }
     },
     "everview-forge": {
