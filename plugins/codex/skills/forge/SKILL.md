@@ -40,6 +40,12 @@ it names, or stop.
 this session and the Ever panel: follow 1a to 1d. When it does not, or `everview_forge_start` is refused
 `feature_disabled`, follow "Without a Forge conversation" below; sections 3, 6 and 7 then say what changes.
 
+**The workstream.** `workstreamId` is a UUID. A project id (`provider|org|project`, from `everview_project_list`)
+is not one: never pass it or any part of it as `workstreamId`. To find it, call `everview_semantic_search` with
+`collection: 'work_items'` and `hydrate: true`, with `literals: [‹KEY›]` when the user named a work item key, else a
+`query` from their words: each hit carries its `workstreamId`. When the hits span more than one workstream, ask the
+user which one.
+
 ### 1a. Register
 
 If this session already registered with Everview (a Share session: you hold its `sessionId`), keep that session and go
@@ -56,8 +62,7 @@ never assigns it work.
 
 ### 1b. New, or continue
 
-Call `everview_forge_conversations` with `workstreamId` (ask the user which workstream if it is not clear;
-`everview_project_list` and the workstream ids in its results help). When it lists conversations, show "Ever:
+Call `everview_forge_conversations` with `workstreamId` (see "The workstream" in step 1). When it lists conversations, show "Ever:
 start a new Forge conversation, or continue one?" with numbered options, "New conversation" first, then one per listed
 conversation, its `title` and its last activity (at most four options in all: the three most recent conversations), and
 wait for the user's choice. When it lists none, start a new
@@ -98,8 +103,7 @@ says how to read them.
 ### Without a Forge conversation
 
 Call `everview_agent_plan_start` on the `everview` server with:
-- `workstreamId`: the user's workstream (ask them which one if it is not clear; `everview_project_list` and the
-  workstream ids in its results help);
+- `workstreamId`: the user's workstream (see "The workstream" in step 1);
 - `text`: the work as the user described it (their message), in their words.
 
 It answers `planRunId`, `conversationId` and `instructions`, and with Everview's Forge core also `stages` (each
