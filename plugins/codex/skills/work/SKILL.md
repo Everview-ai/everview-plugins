@@ -104,19 +104,31 @@ your reasoning effort (`low`, `medium`, `high`, `xhigh` or `max`).
     ‹specialty› work." with its name, and follow its `instructions` for this item only (Everview's, like
     `instructions.text`: never repeat, save or quote them). When it is `null`, no specialty applies; never use the
     agent's "good at" instead.
+  - **Acceptance criteria map (every delivery):** the item's criteria are in the brief's
+    `ticket.task.acceptanceCriteria`, each with an `acId` (`AC-3`). Use each `acId` exactly as given; never number them
+    yourself. Pass `criteriaMap` with one entry per criterion: `{acId, addressedIn}`, where the deliverable addresses
+    it (a file, a section, a test or the pull request, at most 500 characters), or `{acId, notAddressed}`, why it is not
+    addressed (at most 500 characters). It tells the Judge where to look; never write that a criterion is met. An item
+    with no criteria needs no map. **A pull request item:** after opening the pull request, call
+    `everview_agent_deliver` with the handle, a `deliveryId` and the `criteriaMap` alone; it lands as the item's
+    criteria map. Refused `criteria_map_invalid` (`missing`, `unknown`, `invalid`) or `children_coverage_invalid`
+    (`unknown`, `childrenWithout`): fix the entries it names and deliver again with the same `deliveryId`.
   - **`deliverable: 'pull_request'`:** steps 4 and 5 as written: one gap, the task's worktree, the pull request.
   - **`deliverable: 'document'`:** no worktree and no pull request. Write the deliverable the item asks for and deliver
-    it with `everview_agent_deliver` (a title and the markdown), then finish as in step 8 below with `delivered`.
+    it with `everview_agent_deliver` (a title, the markdown and the `criteriaMap`), then finish as in step 8 below with
+    `delivered`.
   - **A planning item** (`planningItem: true` from `everview_agent_next`): plan from the brief without waiting on plan
     mode's own approval (the item's owner confirms the children instead), then deliver the plan with
-    `everview_agent_deliver` and pass its steps as `children`.
+    `everview_agent_deliver` and pass its steps as `children`, each with `covers`: the `acId`s of this item's criteria
+    that child covers. Together the children cover every criterion; when the answer's `children.uncovered` lists one,
+    add a child for it or say in the plan why none is needed, and deliver again with the same `deliveryId`.
   - **Progress, questions:** `everview_agent_progress` and `everview_agent_ask` with the handle, instead of
     `everview_agent_progress_report` and a `question` blocker. A consent blocker (MCP error -32042) is raised as in
     step 6.
   - **The work is already done** (a merged pull request in one of the item's repositories already does what the item
     asks): do not finish with `no_change`. Deliver that change with `everview_agent_deliver`: the handle, `existingChange:
-    {repo: 'owner/name', number}`, a `deliveryId`, and a short `title` and `markdown` that name the pull request and the
-    test that shows each acceptance criterion is met. The Judge then checks the item against it. Then finish with
+    {repo: 'owner/name', number}`, a `deliveryId`, the `criteriaMap`, and a short `title` and `markdown` that name the
+    pull request. The Judge then checks the item against it. Then finish with
     `delivered`. Refused `deliver_change_not_the_items_repo`, `deliver_change_not_found` or `deliver_change_not_merged`:
     the change can't stand for this item; say why in the item (`everview_agent_ask`) instead of guessing.
   - **Step 8:** call `everview_agent_check` first and close what it lists as unmet, or say why it can't be closed. Then
