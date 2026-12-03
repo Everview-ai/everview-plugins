@@ -80,8 +80,11 @@ chose a new conversation, ask what to plan; then find the workstream from their 
 
 ### 1c. Start
 
-Call `everview_forge_start` with `workstreamId`, `sessionId`, `text` (the work as the user described it:
-`$ARGUMENTS`, or their message, in their words) and, to continue, the chosen `conversationId`. It answers
+Call `everview_forge_start` with `sessionId`, `text` (the work as the user described it:
+`$ARGUMENTS`, or their message, in their words) and either `workstreamId`, for a new
+conversation, or the chosen `conversationId`, to continue one: Everview takes a continued conversation's workstream
+from the conversation, so don't look it up. When the user chose to continue without saying anything new, `text` is
+"Continue.". It answers
 `conversationId`, `runId`, `epoch`, `conversationUrl`, `instructions` and, to continue, `history` (the conversation's
 recent turns: read them, and carry on from where it stopped).
 
