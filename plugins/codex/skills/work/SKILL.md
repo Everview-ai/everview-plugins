@@ -115,6 +115,13 @@ your reasoning effort (`low`, `medium`, `high`, `xhigh` or `max`).
     `everview_agent_deliver` with the handle, a `deliveryId` and the `criteriaMap` alone; it lands as the item's
     criteria map. Refused `criteria_map_invalid` (`missing`, `unknown`, `invalid`) or `children_coverage_invalid`
     (`unknown`, `childrenWithout`): fix the entries it names and deliver again with the same `deliveryId`.
+  - **Evidence (a code item, where you can):** with the `criteriaMap`, pass `evidence` (at most 20 entries) for each
+    criterion you say is addressed: `{acId, citation: {repo: 'owner/name', commitSha, path, lineStart, lineEnd, quote},
+    note}`, where `commitSha` is the full 40-character sha of a commit you have pushed and `quote` is exactly the text of
+    those lines, or `{acId, url, note}` for a passing check's https link. Everview checks a citation against the pushed
+    commit; one that does not match, or a commit that is not pushed, counts as your claim, so cite only pushed work. It is
+    a pointer, never a verdict: never write that a criterion is met. Optional for a document or a plan. Refused
+    `evidence_invalid` (`invalid`: the entry numbers): fix those entries and deliver again with the same `deliveryId`.
   - **`deliverable: 'pull_request'`:** steps 4 and 5 as written: one gap, the task's worktree, the pull request.
   - **`deliverable: 'document'`:** no worktree and no pull request. Write the deliverable the item asks for and deliver
     it with `everview_agent_deliver` (a title, the markdown and the `criteriaMap`), then finish as in step 8 below with

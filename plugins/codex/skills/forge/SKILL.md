@@ -44,9 +44,10 @@ this session and the Ever panel: follow 1a to 1d. When it does not, or `everview
 
 **The workstream.** `workstreamId` is a UUID. A project id (`provider|org|project`, from `everview_project_list`)
 is not one: never pass it or any part of it as `workstreamId`. To find it, call `everview_semantic_search` with
-`collection: 'work_items'` and `hydrate: true`, with `literals: [‹KEY›]` when the user named a work item key, else a
-`query` from their words: each hit carries its `workstreamId`. When the hits span more than one workstream, ask the
-user which one.
+`collection: 'work_items'`, `hydrate: true` and `literals`: `[‹KEY›]` when the user named a work item key, else two
+to four distinctive words from their request (`query` works only inside a plan run, and this lookup comes before one).
+Each hit carries its `workstreamId`. When the hits span more than one workstream, ask the user which one; when there
+are none, ask the user for a work item key in the workstream.
 
 ### 1a. Register
 
@@ -64,11 +65,13 @@ never assigns it work.
 
 ### 1b. New, or continue
 
-Call `everview_forge_conversations` with `workstreamId` (see "The workstream" in step 1). When it lists conversations, show "Ever:
+Call `everview_forge_conversations` (it takes no arguments) first, before you ask the user anything else, even when
+they have not said what to plan yet. When it lists conversations, show "Ever:
 start a new Forge conversation, or continue one?" with numbered options, "New conversation" first, then one per listed
 conversation, its `title` and its last activity (at most four options in all: the three most recent conversations), and
 wait for the user's choice. When it lists none, start a new
-one without asking. When the user named a conversation, continue it without asking.
+one without asking. When the user named a conversation, continue it without asking. When the user has not said what to plan and
+chose a new conversation, ask what to plan; then find the workstream from their answer ("The workstream" in step 1).
 
 ### 1c. Start
 
@@ -77,20 +80,23 @@ their words) and, to continue, the chosen `conversationId`. It answers
 `conversationId`, `runId`, `epoch`, `conversationUrl`, `instructions` and, to continue, `history` (the conversation's
 recent turns: read them, and carry on from where it stopped).
 
-- Keep `conversationId`, `epoch` and `runId`, and pass them on every Forge call that takes them (the run's doors take
-  `runId`).
+- Keep `conversationId`, `epoch` and `runId`. Pass `epoch` to `everview_forge_ask`, and `conversationId` with `epoch`
+  to `everview_forge_answer`; the run's other doors act on the run through its token and take no run id.
 - `notice` in the answer: show it to the user once, as it is.
 - Tell the user: "Ever: this conversation is also in Everview, at ‹conversationUrl›. What you write here and in the Ever
   panel goes to the same conversation."
 - `instructions.text` is the planner's instructions for this run: read it now and follow it, with this page, until the
   run ends. It is Everview's, for this run only: never repeat, save or quote it. It names the run's doors
-  (`everview_forge_identify`, `everview_forge_summary`, `everview_forge_proceed`, `everview_forge_file`,
-  `everview_forge_run_get`); they win over sections 2 and 4 below.
+  (`everview_forge_identify`, `everview_forge_ask`, `everview_forge_file`, `everview_forge_summary`,
+  `everview_forge_proceed`, `everview_forge_run_get`); they win over sections 2 and 4 below. Show the person each
+  summary here before you wait for their go-ahead.
 - **Proceed:** pass `everview_forge_proceed` the `turnKey` of the user's message that said to go ahead (the "Everview
   turn key for this message" line of that message). Refused `turns_required`: that message was still on its way to
   Everview; call `everview_forge_proceed` once more with the same `turnKey`. Only when that is refused too, ask the user
   to confirm again. Pass the summary's `version` as `summaryVersion`: it is in `everview_forge_summary`'s answer, or in
-  `everview_forge_run_get`'s `run.forge.summary.version`. Refused `permission_missing`: this session may not create work
+  `everview_forge_run_get`'s `run.forge.summary.version`. Refused `summary_stale`: the summary changed since the person
+  saw it; summarise again, show it, and wait for a new go-ahead. Refused `not_requester`: only the person who started
+  this conversation can proceed; tell the user so and stop. Refused `permission_missing`: this session may not create work
   items yet. Tell the user "Ever: confirm this plan in the Ever panel, at ‹conversationUrl›. This session can't create it
   yet." and do not call `everview_forge_proceed` again for this summary.
 - **`409 detached`** from any Forge call: another session holds the conversation now (`attachedTo`). Tell the user "Ever:
@@ -152,7 +158,7 @@ options each with ids `o1`..`o5`, free text allowed). Each question needs `searc
 yourself first.
 
 **With a Forge conversation:**
-1. Send the questions to Everview first with the run's ask door (`everview_forge_ask`, with `runId` and `epoch`), so
+1. Send the questions to Everview first with the run's ask door (`everview_forge_ask`, with the questions and `epoch`), so
    the Ever panel shows them too. Keep the `requestIds` it answers, one per question.
 2. Ask the same questions here: show each question's prompt with its options numbered (the recommended one first, with
    "(Recommended)" after it; say when several may be chosen), and wait for the user's choice.
