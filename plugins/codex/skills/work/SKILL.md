@@ -147,6 +147,17 @@ your reasoning effort (`low`, `medium`, `high`, `xhigh` or `max`).
     remote branch as it is), run the project's checks, tell the user "Ever: resuming ‹KEY› from the last checkpoint.",
     and continue with the gap in hand. Never start the item over and never retry an attempt the log says failed,
     unless you can say what changed.
+  - **The technical plan (`deliverable: 'pull_request'`):** after your plan step and before any code change, store the
+    plan with `everview_agent_technical_plan`: the handle, a `summary`, the `steps` (each `{id, title}`; the ids are
+    yours, letters, digits, `_`, `.` and `-`), and the `files` you will change, the `risks` and the `tests`. It is the
+    item's plan, never the deliverable. Change no code until its answer's `canStart` is true. `approvalRequired: true`
+    (the item is large, or costly or irreversible to undo): its owner approves the plan in Everview. Tell the user
+    "Ever: ‹KEY›'s plan waits for its owner's approval.", wait as in step 2, then send the same plan again to read
+    `approval.state` (the same plan is the same version, so nothing is asked twice). `approved`: start. `expired`
+    (no answer in time): sending the same plan asks the owner again, so keep waiting. `declined`, `withdrawn` or
+    `revoked`: change no code; send a changed plan (a new version, asked again) or finish with `gave_up`. When you finish a step, send the plan again with that step's `done: true`; this moves the item's
+    progress and is not a new version. The step names `plan`, `implement`, `test` and `pr` mark no step done. Refused
+    `plan_*_invalid`: fix the field it names and send again; `plan_busy`: send again.
   - **Progress, questions:** `everview_agent_progress` and `everview_agent_ask` with the handle, instead of
     `everview_agent_progress_report` and a `question` blocker. A consent blocker (MCP error -32042) is raised as in
     step 6.

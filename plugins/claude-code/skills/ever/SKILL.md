@@ -69,6 +69,14 @@ follow it.
 3. **In this session (an IDE):**
    - **Breaking an item down:** use Claude Code's plan mode to make the breakdown with the person, from the item's
      brief. When they approve the plan, propose its steps as children and confirm them as the instructions say.
+   - **The technical plan:** before you change code for the locked-in item, store the plan the person approved with
+     `everview_agent_technical_plan` (the handle, a `summary`, `steps` each `{id, title}`, and the `files`, `risks` and
+     `tests`). Change no code until its answer's `canStart` is true. `approvalRequired: true`: the item's owner approves
+     it in Everview; tell the user "Ever: ‹KEY›'s plan waits for its owner's approval." and send the same plan again
+     when they say it is decided, or at a natural pause. `expired` (no answer in time): sending the same plan asks
+     the owner again. `declined`, `withdrawn` or `revoked`: change no code; make a changed plan with the person, or
+     stop. Mark each finished step by sending the plan again with that
+     step's `done: true`.
    - **Code for the locked-in item** is changed in a git worktree of its own, never in the person's open working tree.
    - **The Scout's questions:** call `everview_agent_questions` when you lock an item in and at natural pauses (after a
      step, before the person finishes).
