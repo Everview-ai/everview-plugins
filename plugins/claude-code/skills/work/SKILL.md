@@ -160,9 +160,12 @@ your reasoning effort (`low`, `medium`, `high`, `xhigh` or `max`).
     "Ever: ‹KEY›'s plan waits for its owner's approval.", wait as in step 2, then send the same plan again to read
     `approval.state` (the same plan is the same version, so nothing is asked twice). `approved`: start. `expired`
     (no answer in time): sending the same plan asks the owner again, so keep waiting. `declined`, `withdrawn` or
-    `revoked`: change no code; send a changed plan (a new version, asked again) or finish with `gave_up`. When you finish a step, send the plan again with that step's `done: true`; this moves the item's
-    progress and is not a new version. The step names `plan`, `implement`, `test` and `pr` mark no step done. Refused
+    `revoked`: change no code; send a changed plan (a new version, asked again) or finish with `gave_up`. Refused
     `plan_*_invalid`: fix the field it names and send again; `plan_busy`: send again.
+  - **Mark each plan step done, as you go.** After you finish each step of the stored plan, and before you start the
+    next one, call `everview_agent_technical_plan` again with the same plan and that step's `done: true` (keep the
+    earlier steps' `done: true` too). This is what fills the item's progress on its card; it is not a new version and
+    asks nothing. Progress events named `plan`, `implement`, `test` or `pr` mark no step done.
   - **Progress, questions:** `everview_agent_progress` and `everview_agent_ask` with the handle, instead of
     `everview_agent_progress_report` and a `question` blocker. A consent blocker (MCP error -32042) is raised as in
     step 6.
@@ -172,7 +175,8 @@ your reasoning effort (`low`, `medium`, `high`, `xhigh` or `max`).
     pull request. The Judge then checks the item against it. Then finish with
     `delivered`. Refused `deliver_change_not_the_items_repo`, `deliver_change_not_found` or `deliver_change_not_merged`:
     the change can't stand for this item; say why in the item (`everview_agent_ask`) instead of guessing.
-  - **Step 8:** call `everview_agent_check` first and close what it lists as unmet, or say why it can't be closed. Then
+  - **Step 8:** first send the plan once more with `done: true` on every step you finished (a step you did not do
+    stays unmarked, and the summary says why). Then call `everview_agent_check` and close what it lists as unmet, or say why it can't be closed. Then
     call `everview_agent_finish` with the handle, `outcome` (`delivered` when you opened the pull request or delivered
     the document, else `no_change` or `gave_up`) and a summary that names the pull request URL. Then call
     `everview_agent_next` again.

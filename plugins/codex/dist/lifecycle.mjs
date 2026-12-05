@@ -5,7 +5,7 @@ function isWatchSnapshot(v) {
   if (!v || typeof v !== "object") return false;
   const s = v;
   const a = s.assignment;
-  const assignmentOk = a === null || !!a && typeof a === "object" && typeof a.taskId === "string" && typeof a.taskKey === "string" && typeof a.workstreamId === "string" && ["running", "paused", "idle", "offline", "held"].includes(a.executorState);
+  const assignmentOk = a === null || !!a && typeof a === "object" && typeof a.taskId === "string" && typeof a.taskKey === "string" && typeof a.workstreamId === "string" && typeof a.executorState === "string" && a.executorState.length > 0 && a.executorState.length <= 32;
   const answersOk = Array.isArray(s.answers) && s.answers.every((x) => !!x && typeof x === "object" && typeof x.blockerId === "string" && ["open", "resolved", "dismissed"].includes(x.state) && (x.resolution === void 0 || typeof x.resolution === "string"));
   const consentOk = Array.isArray(s.consent) && s.consent.every((x) => !!x && typeof x === "object" && typeof x.requestId === "string" && ["pending", "approved", "declined", "withdrawn", "expired", "consumed", "revoked", "unknown"].includes(x.state));
   const stateOk = s.state === void 0 || ["online", "offline", "closed"].includes(s.state);

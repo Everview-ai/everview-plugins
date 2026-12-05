@@ -75,8 +75,10 @@ follow it.
      it in Everview; tell the user "Ever: ‹KEY›'s plan waits for its owner's approval." and send the same plan again
      when they say it is decided, or at a natural pause. `expired` (no answer in time): sending the same plan asks
      the owner again. `declined`, `withdrawn` or `revoked`: change no code; make a changed plan with the person, or
-     stop. Mark each finished step by sending the plan again with that
-     step's `done: true`.
+     stop.
+   - **Mark each plan step done, as you go:** after you finish each step, and before the next, send the plan again with
+     that step's `done: true` (keep the earlier ones marked). Before you finish the item, send it once more with every
+     finished step marked.
    - **Code for the locked-in item** is changed in a git worktree of its own, never in the person's open working tree.
    - **The Scout's questions:** call `everview_agent_questions` when you lock an item in and at natural pauses (after a
      step, before the person finishes).
