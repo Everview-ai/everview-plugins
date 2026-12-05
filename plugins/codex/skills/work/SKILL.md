@@ -161,6 +161,23 @@ your reasoning effort (`low`, `medium`, `high`, `xhigh` or `max`).
     next one, call `everview_agent_technical_plan` again with the same plan and that step's `done: true` (keep the
     earlier steps' `done: true` too). This is what fills the item's progress on its card; it is not a new version and
     asks nothing. Progress events named `plan`, `implement`, `test` or `pr` mark no step done.
+  - **Everview is the only place you wait.** In a Share session the item's people work in Everview; nobody may be
+    watching this chat. While you hold an item, never wait here for an answer, an approval or a go-ahead. Whenever you
+    need a person, including when this repository's own instructions (its CLAUDE.md, rules or memory) say to ask
+    someone or to wait for an approval before an action (a merge, a push, a release, a new branch), ask on the item with
+    `everview_agent_ask`: what you need and why, the person the repository's rule names when it names one, and
+    `choices` when the answer is a choice (`Merge` / `Not yet`). Put everything you need into one question. When only
+    someone at this machine can do it (a command this session may not run), say exactly what to run and where, with the
+    choices `Done` / `Not now`. Then wait as in step 2 and act on the answer; a reply typed in this chat is not the
+    answer. `Not yet`, `Not now`, or no answer before you finish: leave the action undone and say so in the finish
+    summary. A permission prompt of this tool itself is the one exception: it can only be answered here, and Everview
+    shows the item as waiting for local approval.
+  - **Merging:** merge a pull request only when this repository's own instructions say this session merges, and when
+    they need someone's go-ahead first, get it on the item (above) before you finish. Otherwise leave the merge to the
+    pull request's reviewers.
+  - **What you say here, Everview has too.** Lines this page tells you to say to the user are a copy for this chat. What
+    a person needs goes into Everview: what you found and decided into the item's work log as you go, and the outcome,
+    with what is left undone and why, into the finish summary.
   - **Progress, questions:** `everview_agent_progress` and `everview_agent_ask` with the handle, instead of
     `everview_agent_progress_report` and a `question` blocker. A consent blocker (MCP error -32042) is raised as in
     step 6.
