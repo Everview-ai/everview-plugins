@@ -100,6 +100,12 @@ var SHARE_COPY = Object.freeze({
   // Share onboarding (0.9.0, R147): the session's agent was removed, so the session is no longer bound to it.
   "MON-9": "Everview: ‹agent› was removed, so this session is no longer an agent. Run /ever to source one."
 });
+var SHARE_CONV_COPY = Object.freeze({
+  "MON-11": "Everview: messages for ‹KEY› waiting: ‹n›",
+  // The hooks stop copying this session's turns to the item's thread (another session took the item, or the link lapsed).
+  "SHARE-1": "Everview: ‹session› holds ‹KEY› now, so this session stopped copying to its thread in Everview.",
+  "SHARE-2": "Everview: this session lost its link to ‹KEY›'s thread in Everview, so it stopped copying to it."
+});
 var FORGE_COPY = Object.freeze({
   "MON-10": "Everview: messages from the Ever panel waiting for this Forge conversation: ‹n›",
   "FORGE-1": "Everview: ‹session› holds this Forge conversation now, so this session stopped copying it to Everview.",
@@ -144,7 +150,9 @@ function isWatchSnapshot(v) {
   const fg = s.forge;
   const nonNeg = (v2) => Number.isInteger(v2) && v2 >= 0;
   const forgeOk = fg === void 0 || !!fg && typeof fg === "object" && typeof fg.conversationId === "string" && fg.conversationId.length > 0 && fg.conversationId.length <= 200 && nonNeg(fg.epoch) && nonNeg(fg.pending) && nonNeg(fg.newTurns);
-  return forgeOk && queuedOk && questionsOk && bindingOk && Number.isInteger(s.stateVersion) && s.stateVersion >= 0 && typeof s.paused === "boolean" && stateOk && assignmentOk && answersOk && consentOk && heldOk;
+  const sh = s.share;
+  const shareOk = sh === void 0 || !!sh && typeof sh === "object" && typeof sh.conversationId === "string" && sh.conversationId.length > 0 && sh.conversationId.length <= 200 && nonNeg(sh.pending);
+  return shareOk && forgeOk && queuedOk && questionsOk && bindingOk && Number.isInteger(s.stateVersion) && s.stateVersion >= 0 && typeof s.paused === "boolean" && stateOk && assignmentOk && answersOk && consentOk && heldOk;
 }
 async function watchCall(url, token, body, opts) {
   const f = opts.fetch ?? globalThis.fetch;
@@ -307,6 +315,9 @@ function announce(prev, next, announced) {
   const fp = next.forge?.pending ?? 0;
   const prevPending = prev?.forge && prev.forge.conversationId === next.forge?.conversationId ? prev.forge.pending : 0;
   if (fp > 0 && fp > prevPending) lines.push(fill(FORGE_COPY["MON-10"], { n: String(fp) }));
+  const sp = next.share?.pending ?? 0;
+  const prevShare = prev?.share && prev.share.conversationId === next.share?.conversationId ? prev.share.pending : 0;
+  if (sp > 0 && sp > prevShare) lines.push(fill(SHARE_CONV_COPY["MON-11"], { KEY: next.assignment?.taskKey ?? "this item", n: String(sp) }));
   next.answers.filter((a) => a.state !== "open" && !seen.has(`answer:${a.blockerId}`)).forEach((a) => {
     lines.push(fill(MONITOR_COPY["MON-2"], { blocker: a.blockerId }));
     seen.add(`answer:${a.blockerId}`);

@@ -29,6 +29,12 @@ var SHARE_COPY = Object.freeze({
   // Share onboarding (0.9.0, R147): the session's agent was removed, so the session is no longer bound to it.
   "MON-9": "Everview: ‹agent› was removed, so this session is no longer an agent. Run /ever to source one."
 });
+var SHARE_CONV_COPY = Object.freeze({
+  "MON-11": "Everview: messages for ‹KEY› waiting: ‹n›",
+  // The hooks stop copying this session's turns to the item's thread (another session took the item, or the link lapsed).
+  "SHARE-1": "Everview: ‹session› holds ‹KEY› now, so this session stopped copying to its thread in Everview.",
+  "SHARE-2": "Everview: this session lost its link to ‹KEY›'s thread in Everview, so it stopped copying to it."
+});
 var FORGE_COPY = Object.freeze({
   "MON-10": "Everview: messages from the Ever panel waiting for this Forge conversation: ‹n›",
   "FORGE-1": "Everview: ‹session› holds this Forge conversation now, so this session stopped copying it to Everview.",

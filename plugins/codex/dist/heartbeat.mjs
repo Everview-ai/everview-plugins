@@ -98,7 +98,9 @@ function isWatchSnapshot(v) {
   const fg = s.forge;
   const nonNeg = (v2) => Number.isInteger(v2) && v2 >= 0;
   const forgeOk = fg === void 0 || !!fg && typeof fg === "object" && typeof fg.conversationId === "string" && fg.conversationId.length > 0 && fg.conversationId.length <= 200 && nonNeg(fg.epoch) && nonNeg(fg.pending) && nonNeg(fg.newTurns);
-  return forgeOk && queuedOk && questionsOk && bindingOk && Number.isInteger(s.stateVersion) && s.stateVersion >= 0 && typeof s.paused === "boolean" && stateOk && assignmentOk && answersOk && consentOk && heldOk;
+  const sh = s.share;
+  const shareOk = sh === void 0 || !!sh && typeof sh === "object" && typeof sh.conversationId === "string" && sh.conversationId.length > 0 && sh.conversationId.length <= 200 && nonNeg(sh.pending);
+  return shareOk && forgeOk && queuedOk && questionsOk && bindingOk && Number.isInteger(s.stateVersion) && s.stateVersion >= 0 && typeof s.paused === "boolean" && stateOk && assignmentOk && answersOk && consentOk && heldOk;
 }
 async function watchCall(url, token, body, opts) {
   const f = opts.fetch ?? globalThis.fetch;
@@ -146,6 +148,12 @@ var SHARE_COPY = Object.freeze({
   "MON-8": "Everview: code questions waiting for this session: ‹n›",
   // Share onboarding (0.9.0, R147): the session's agent was removed, so the session is no longer bound to it.
   "MON-9": "Everview: ‹agent› was removed, so this session is no longer an agent. Run /ever to source one."
+});
+var SHARE_CONV_COPY = Object.freeze({
+  "MON-11": "Everview: messages for ‹KEY› waiting: ‹n›",
+  // The hooks stop copying this session's turns to the item's thread (another session took the item, or the link lapsed).
+  "SHARE-1": "Everview: ‹session› holds ‹KEY› now, so this session stopped copying to its thread in Everview.",
+  "SHARE-2": "Everview: this session lost its link to ‹KEY›'s thread in Everview, so it stopped copying to it."
 });
 var FORGE_COPY = Object.freeze({
   "MON-10": "Everview: messages from the Ever panel waiting for this Forge conversation: ‹n›",
@@ -344,6 +352,8 @@ function startedLink(out) {
   return { conversationId: out.conversationId, epoch: out.epoch };
 }
 function applyForgeToolResult(s, input) {
+  const shared = applyShareToolResult(s, input);
+  if (shared !== s) return shared;
   const door = forgeDoorOf(input.tool_name);
   if (!door || !s || !s.sessionId) return s;
   if (refusalIn(input.tool_response, [FORGE_DETACHED])) return { ...s, forge: null };
@@ -362,8 +372,35 @@ function applyForgeToolResult(s, input) {
   if (door === "everview_forge_detach") return { ...s, forge: null };
   return s;
 }
+var SHARE_LINK_TOOL = /^mcp__(?:plugin_everview_everview|everview)__everview_agent_(next|start|finish|inbox|context)$/;
+function shareLinkOf(out) {
+  const sh = out && typeof out.share === "object" ? out.share : null;
+  const link = startedLink(sh);
+  if (!link) return null;
+  const item = out && typeof out.item === "object" ? out.item : null;
+  const key = [out?.itemKey, out?.taskKey, item?.key, item?.taskKey].find((k) => typeof k === "string" && k.length > 0 && k.length <= 512);
+  return { ...link, ...typeof key === "string" ? { itemKey: key } : {} };
+}
+function applyShareToolResult(s, input) {
+  const m = typeof input.tool_name === "string" ? SHARE_LINK_TOOL.exec(input.tool_name) : null;
+  if (!m || !s || !s.sessionId) return s;
+  const onShare = s.forge?.route === "share";
+  if (onShare && refusalIn(input.tool_response, [FORGE_DETACHED])) return { ...s, forge: null };
+  const failed = !!input.tool_response && typeof input.tool_response === "object" && input.tool_response.isError === true;
+  if (failed) return s;
+  if (m[1] === "finish") return onShare ? { ...s, forge: null } : s;
+  if (m[1] !== "next" && m[1] !== "start") return s;
+  const link = shareLinkOf(toolResultJson(input.tool_response));
+  if (!link) return s;
+  const same = onShare && s.forge.conversationId === link.conversationId;
+  return {
+    ...s,
+    forge: { ...link, route: "share", seq: s.forge?.seq ?? 0, spool: same ? s.forge.spool : [], retryAt: null },
+    forgeNotice: null
+  };
+}
 function turnsUrlOf(s, base) {
-  return watchUrlOf(s, base).replace(/\/watch$/, "/forge/turns");
+  return watchUrlOf(s, base).replace(/\/watch$/, s.forge?.route === "share" ? "/share/turns" : "/forge/turns");
 }
 async function postTurn(url, token, turn, fetchImpl) {
   const f = fetchImpl ?? globalThis.fetch;
@@ -419,7 +456,9 @@ async function copyTurn(path, turn, opts) {
       continue;
     }
     if (r.kind === "detached" || r.kind === "unauthorized") {
-      const notice = r.kind === "detached" && r.attachedTo ? fill(FORGE_COPY["FORGE-1"], { session: r.attachedTo }) : FORGE_COPY["FORGE-2"];
+      const share = latest.forge.route === "share";
+      const KEY = latest.forge.itemKey ?? "this item";
+      const notice = share ? r.kind === "detached" && r.attachedTo ? fill(SHARE_CONV_COPY["SHARE-1"], { session: r.attachedTo, KEY }) : fill(SHARE_CONV_COPY["SHARE-2"], { KEY }) : r.kind === "detached" && r.attachedTo ? fill(FORGE_COPY["FORGE-1"], { session: r.attachedTo }) : FORGE_COPY["FORGE-2"];
       writeState(path, { ...latest, forge: null, forgeNotice: notice });
       return { queued, posted, left: 0, detached: true };
     }
