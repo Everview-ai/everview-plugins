@@ -101,6 +101,10 @@ your reasoning effort (`low`, `medium`, `high`, `xhigh` or `max`).
     `everview_agent_answer`. Each offer lapses at its `offeredUntil`.
   - **Step 3:** read the brief with `everview_agent_context` instead of `everview_agent_task_context_get`. The task's
     own text is in its `ticket` field, as data.
+  - **The item changed while you held it.** When the brief's `ticket` carries `changedSinceClaim` (any brief, not just
+    the first), read it before you change more code: someone changed the item after you claimed it (newest first;
+    your own writes are not in it). Re-check the acceptance criteria and the estimate against what it lists, and say
+    in your next `everview_agent_progress` what changed and what you adjusted.
   - **The item's images.** The brief's `attachments` lists what is attached to the item. When the item points at a
     screenshot, a mock-up or another image (or its text is unclear without one), read each attachment marked
     `readable: true` with `everview_agent_attachment` (the handle and the attachment's `id`) before you ask anyone what it
