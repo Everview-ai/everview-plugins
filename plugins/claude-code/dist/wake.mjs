@@ -111,6 +111,13 @@ var FORGE_COPY = Object.freeze({
   "FORGE-1": "Everview: ‹session› holds this Forge conversation now, so this session stopped copying it to Everview.",
   "FORGE-2": "Everview: this session lost its link to the Forge conversation, so it stopped copying it to Everview. Run /everview:forge to continue it."
 });
+var MONITOR_END_COPY = Object.freeze({
+  "no-session": "Everview: the wake monitor stopped because this session isn't registered with Everview.",
+  held: "Everview: the wake monitor stopped because another monitor already watches this session.",
+  closed: "Everview: the wake monitor stopped because Everview closed this session. Run /ever to start again.",
+  unauthorized: "Everview: the wake monitor stopped because Everview no longer accepts this session's watch token. Run /ever to start again.",
+  lost: "Everview: the wake monitor stopped because another monitor took over this session."
+});
 function fill(text, values) {
   return text.replace(/‹([A-Za-z]+)›/g, (m, k) => values[k] ?? m);
 }
@@ -371,6 +378,18 @@ async function checkClaim(d, path, seconds, isAlive = alive) {
     await d.sleep(1e3);
   }
 }
+function endLine(end) {
+  return end === "stopped" ? null : MONITOR_END_COPY[end];
+}
+function releaseClaim(path, pid) {
+  const s = readState(path);
+  if (s?.monitor?.pid === pid) writeState(path, { ...s, monitor: null });
+}
+function heldElsewhere(d) {
+  if (d.sessionPath) return claimStatus(readState(d.sessionPath)) === "claimed";
+  const here = realDir(d.cwd);
+  return listStates(d.dataDir).some(({ state }) => state.sessionId && state.watchToken && state.cwd && realDir(state.cwd) === here && claimStatus(state) === "claimed");
+}
 function targeted(path) {
   const state = readState(path);
   return state && claimStatus(state) === "unclaimed" ? { path, state } : null;
@@ -400,14 +419,15 @@ async function tokenReplaced(d, path, old) {
 async function runMonitor(d) {
   const deadline = d.now() + (d.claimWindowMs ?? CLAIM_WINDOW_MS);
   const path = await claim(d, deadline);
-  if (!path) return d.stopped?.() ? "stopped" : "no-session";
+  if (!path) return d.stopped?.() ? "stopped" : heldElsewhere(d) ? "held" : "no-session";
+  d.claimed?.(path);
   let last = null;
   let failures = 0;
   for (; ; ) {
     if (d.stopped?.()) return "stopped";
     const s = readState(path);
     if (!s || !s.sessionId || !s.watchToken) return "closed";
-    if (s.monitor?.pid !== d.pid) return "stopped";
+    if (s.monitor?.pid !== d.pid) return "lost";
     const waitSeconds = d.waitSeconds ?? WAIT_SECONDS_DEFAULT;
     const req = heartbeatRequest(s, apiBase(d.env), waitSeconds);
     const r = await watchCall(req.url, req.token, req.body, { timeoutMs: waitSeconds * 1e3 + WAIT_TIMEOUT_MARGIN_MS, ...d.fetch ? { fetch: d.fetch } : {} });
@@ -449,19 +469,32 @@ runMain(import.meta.url, async (io) => {
 `);
     return 0;
   }
-  await runMonitor({
+  let held = null;
+  const onSignal = (sig) => {
+    if (held) releaseClaim(held, process.pid);
+    process.kill(process.pid, sig);
+  };
+  ["SIGTERM", "SIGINT", "SIGHUP"].forEach((sig) => process.once(sig, onSignal));
+  const end = await runMonitor({
     ...sessionPath ? { sessionPath } : {},
     dataDir,
     cwd: process.cwd(),
     env: process.env,
     pid: process.pid,
-    out: (line) => io.out(`${line}
+    out: (line2) => io.out(`${line2}
 `),
     now: () => Date.now(),
     sleep: (ms) => new Promise((r) => {
       setTimeout(r, ms);
-    })
+    }),
+    claimed: (path) => {
+      held = path;
+    }
   });
+  if (held) releaseClaim(held, process.pid);
+  const line = endLine(end);
+  if (line) io.out(`${line}
+`);
   return 0;
 });
 export {
@@ -472,8 +505,10 @@ export {
   checkClaim,
   claimStatus,
   claimable,
+  endLine,
   holdLine,
   parseMonitorArgs,
   realDir,
+  releaseClaim,
   runMonitor
 };

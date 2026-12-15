@@ -40,6 +40,13 @@ var FORGE_COPY = Object.freeze({
   "FORGE-1": "Everview: ‹session› holds this Forge conversation now, so this session stopped copying it to Everview.",
   "FORGE-2": "Everview: this session lost its link to the Forge conversation, so it stopped copying it to Everview. Run /everview:forge to continue it."
 });
+var MONITOR_END_COPY = Object.freeze({
+  "no-session": "Everview: the wake monitor stopped because this session isn't registered with Everview.",
+  held: "Everview: the wake monitor stopped because another monitor already watches this session.",
+  closed: "Everview: the wake monitor stopped because Everview closed this session. Run /ever to start again.",
+  unauthorized: "Everview: the wake monitor stopped because Everview no longer accepts this session's watch token. Run /ever to start again.",
+  lost: "Everview: the wake monitor stopped because another monitor took over this session."
+});
 
 // packages/protocol/src/constants.ts
 var MCP_SERVER = "everview";
