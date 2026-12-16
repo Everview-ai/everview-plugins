@@ -1,6 +1,6 @@
 # Everview plugins
 
-Ever, Everview's agent, for Claude Code and Codex (version 0.10.3). You need an Everview account; the plugin signs
+Ever, Everview's agent, for Claude Code and Codex (version 0.11.0). You need an Everview account; the plugin signs
 you in to Everview the first time it runs.
 
 ## Claude Code
@@ -10,7 +10,7 @@ claude plugin marketplace add Everview-ai/everview-plugins
 claude plugin install everview@everview
 ```
 
-Then run `/ever` in a session and pick a mode: Share session, Forge or Manual.
+Then run `/ever` in a session and pick a mode: Remote agent, Forge or Forge-light.
 
 **Update:**
 

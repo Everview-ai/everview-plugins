@@ -1,6 +1,6 @@
 ---
 name: forge
-description: "Plan a piece of work into Everview with Forge: reads the person's workstream, asks only what blocks a sound plan (here, or in Everview), keeps one Forge conversation with the Ever panel, and posts a plan of work items with estimates and owner suggestions that the person confirms in Everview. Use when the user wants work planned, broken down or added to their Everview board."
+description: "Forge: plan a piece of work into Everview: reads the person's workstream, asks only what blocks a sound plan (here, or in Everview), keeps one Forge conversation with the Ever panel, and posts a plan of work items with estimates and owner suggestions that the person confirms in Everview. Use when the user wants work planned, broken down or added to their Everview board."
 ---
 
 # Everview Forge
@@ -51,7 +51,7 @@ are none, ask the user for a work item key in the workstream.
 
 ### 1a. Register
 
-If this session already registered with Everview (a Share session: you hold its `sessionId`), keep that session and go
+If this session already registered with Everview (a Remote agent session: you hold its `sessionId`), keep that session and go
 to 1b. Otherwise call `everview_agent_session_register` with:
 - `mode`: `forge`;
 - `clientKind`: `codex`;

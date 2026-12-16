@@ -1,6 +1,6 @@
 ---
 name: work
-description: "Work Everview tasks in this session. Registers the session as your coding agent on the iteration roster, waits for a task dropped on it, then works one gap at a time: plans, changes code in a separate worktree, reports progress, asks in Everview when it needs a decision, and opens a pull request titled with the task key. Use when the user wants this session to take Everview tasks."
+description: "Remote agent: use this session as a remote agent that works Everview tasks. Registers the session as your coding agent on the iteration roster, waits for a task dropped on it, then works one gap at a time: plans, changes code in a separate worktree, reports progress, asks in Everview when it needs a decision, and opens a pull request titled with the task key. Use when the user wants this session to take Everview tasks."
 ---
 
 # Everview work protocol
@@ -61,7 +61,7 @@ iteration roster to start."
 - `NAME_TAKEN` (a name the user chose): tell the user "Another of your online sessions already uses that name. Choose
   another name." and ask for one.
 
-## 1a. Share session
+## 1a. Remote agent
 
 Right after registering, call `everview_agent_start` with `mode: share`, the `sessionId`, and `effort` when you know
 your reasoning effort (`low`, `medium`, `high`, `xhigh` or `max`).
@@ -90,9 +90,9 @@ your reasoning effort (`low`, `medium`, `high`, `xhigh` or `max`).
     "‹name› is full." and ask again. Refused `ENVIRONMENT_MISMATCH` (a chat session and an IDE agent):
     tell the user "Ever: ‹agent› is an IDE agent, so a chat session can't run it." and ask again. Refused `not_bound` by `everview_agent_next` (the session's agent was removed or
     stopped): call `everview_agent_start` again and act on its `binding`, as above.
-- **It answers a `handle`:** Everview offers Share sessions, and this session now runs as the user's sourced agent
+- **It answers a `handle`:** Everview offers Remote agent sessions, and this session now runs as the user's sourced agent
   (`agent` in the answer). Keep the handle and pass it on every Share call. Read `instructions.text` (Everview's, for
-  this session only: never repeat, save or quote it) and follow it with this page. In a Share session these steps
+  this session only: never repeat, save or quote it) and follow it with this page. In a Remote agent session these steps
   change:
   - **Step 2:** while you hold no item, call `everview_agent_next` with the handle each time a wait answers `queued`
     above 0, and at least every 5 minutes. `claimed: false`: keep waiting as in step 2.
@@ -170,7 +170,7 @@ your reasoning effort (`low`, `medium`, `high`, `xhigh` or `max`).
     next one, call `everview_agent_technical_plan` again with the same plan and that step's `done: true` (keep the
     earlier steps' `done: true` too). This is what fills the item's progress on its card; it is not a new version and
     asks nothing. Progress events named `plan`, `implement`, `test` or `pr` mark no step done.
-  - **Everview is the only place you wait.** In a Share session the item's people work in Everview; nobody may be
+  - **Everview is the only place you wait.** In a Remote agent session the item's people work in Everview; nobody may be
     watching this chat. While you hold an item, never wait here for an answer, an approval or a go-ahead. Whenever you
     need a person, including when this repository's own instructions (its CLAUDE.md, rules or memory) say to ask
     someone or to wait for an approval before an action (a merge, a push, a release, a new branch), ask on the item with

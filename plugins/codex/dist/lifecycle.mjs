@@ -70,6 +70,10 @@ var PLAN_TOOLS = [
   "everview_agent_blocker_answer_get",
   "everview_agent_run_finish"
 ];
+var LIGHT_PROMPT_MAX = 8e3;
+var LIGHT_REJECTION_MAX = 4e3;
+var LIGHT_NAMED_MAX = 20;
+var WORK_ITEM_KEY = /\b[A-Z][A-Z0-9]{1,9}-\d{1,7}\b/g;
 var FORGE_CONVERSATION_DOORS = [
   "everview_forge_start",
   "everview_forge_conversations",
@@ -309,6 +313,29 @@ async function sendHeartbeat(request, fetchImpl) {
 
 // packages/client/src/hooks/forge.ts
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+
+// packages/client/src/hooks/post.ts
+async function postWatchJson(url, token, body, opts) {
+  const f = opts.fetch ?? globalThis.fetch;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs);
+  try {
+    const res = await f(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+      signal: ctrl.signal
+    });
+    const parsed = res.status === 200 && !opts.readOk ? null : await res.json().catch(() => null);
+    return { status: res.status, json: async () => parsed };
+  } catch {
+    return { status: 0, json: async () => null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// packages/client/src/hooks/forge.ts
 var TURN_POST_TIMEOUT_MS = 3e3;
 var POSTS_PER_HOOK = 6;
 var SPOOL_MAX = 500;
@@ -365,30 +392,24 @@ function turnsUrlOf(s, base) {
   return watchUrlOf(s, base).replace(/\/watch$/, s.forge?.route === "share" ? "/share/turns" : "/forge/turns");
 }
 async function postTurn(url, token, turn, fetchImpl) {
-  const f = fetchImpl ?? globalThis.fetch;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), TURN_POST_TIMEOUT_MS);
-  try {
-    const res = await f(url, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-      body: JSON.stringify({ conversationId: turn.conversationId, epoch: turn.epoch, role: turn.role, text: turn.text, key: turn.key, at: turn.at }),
-      signal: ctrl.signal
-    });
-    if (res.status === 200) return { kind: "accepted" };
-    if (res.status === 401 || res.status === 403) return { kind: "unauthorized" };
-    const body = await res.json().catch(() => null);
-    if (res.status === 409 && body?.code === FORGE_DETACHED) return { kind: "detached", attachedTo: typeof body.attachedTo === "string" ? body.attachedTo : null };
-    if (res.status === 429) {
-      const ra = Number(body?.retryAfter);
-      return { kind: "rate-limited", retryAfterS: Number.isFinite(ra) && ra > 0 ? Math.min(ra, 300) : 5 };
-    }
-    return { kind: "failed" };
-  } catch {
-    return { kind: "failed" };
-  } finally {
-    clearTimeout(timer);
+  const res = await postWatchJson(url, token, {
+    conversationId: turn.conversationId,
+    epoch: turn.epoch,
+    role: turn.role,
+    text: turn.text,
+    key: turn.key,
+    at: turn.at
+  }, { timeoutMs: TURN_POST_TIMEOUT_MS, ...fetchImpl ? { fetch: fetchImpl } : {} });
+  if (res.status === 0) return { kind: "failed" };
+  if (res.status === 200) return { kind: "accepted" };
+  if (res.status === 401 || res.status === 403) return { kind: "unauthorized" };
+  const body = await res.json();
+  if (res.status === 409 && body?.code === FORGE_DETACHED) return { kind: "detached", attachedTo: typeof body.attachedTo === "string" ? body.attachedTo : null };
+  if (res.status === 429) {
+    const ra = Number(body?.retryAfter);
+    return { kind: "rate-limited", retryAfterS: Number.isFinite(ra) && ra > 0 ? Math.min(ra, 300) : 5 };
   }
+  return { kind: "failed" };
 }
 async function copyTurn(path, turn, opts) {
   const none = { queued: false, posted: 0, left: 0, detached: false };
@@ -442,6 +463,115 @@ function turnKeyLine(key) {
 }
 function promptContext(line) {
   return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: line } };
+}
+
+// packages/client/src/hooks/light.ts
+var LIGHT_POST_TIMEOUT_MS = 3e3;
+var LIGHT_END_POST_TIMEOUT_MS = 800;
+var LIGHT_POSTS_PER_HOOK = 6;
+var LIGHT_SPOOL_MAX = 500;
+var cut = (v, max) => typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
+function queueLight(light, claudeSessionId, kind, fields, now) {
+  const ev = { ...fields, key: `${claudeSessionId}:l${light.seq}`, at: new Date(now).toISOString(), kind };
+  return { ...light, seq: light.seq + 1, spool: [...light.spool, ev].slice(-LIGHT_SPOOL_MAX) };
+}
+var capturesText = (l) => l.capture === "full" && l.state !== "declined";
+function keysIn(prompt) {
+  return [...new Set(prompt.match(new RegExp(WORK_ITEM_KEY.source, "g")) ?? [])];
+}
+function numberedChoice(offer, prompt) {
+  if (!offer.numbered) return null;
+  const t = prompt.trim();
+  const n = /^(\d)\.?$/.exec(t);
+  if (n) return offer.options[Number(n[1]) - 1] ?? null;
+  return offer.options.find((o) => o.label.toLowerCase() === t.toLowerCase()) ?? null;
+}
+function applyLightPrompt(s, prompt, now) {
+  if (!s?.light || typeof prompt !== "string" || !prompt.trim()) return s;
+  let l = s.light;
+  const at = new Date(now).toISOString();
+  l = { ...l, counts: { ...l.counts, turns: l.counts.turns + 1, dirty: true }, ...l.firstPromptAt ? {} : { firstPromptAt: at } };
+  const picked = l.offer ? numberedChoice(l.offer, prompt) : null;
+  if (l.offer && picked) {
+    l = queueLight(l, s.claudeSessionId, "offer_answer", { offerId: l.offer.offerId, sha: l.offer.sha, choice: picked.choice }, now);
+    return { ...s, light: { ...l, offer: null, ...picked.choice === "not_now" ? { state: "declined" } : {} } };
+  }
+  if (l.plan) {
+    const words = capturesText(l) ? cut(prompt, LIGHT_REJECTION_MAX) : null;
+    l = queueLight({ ...l, plan: null }, s.claudeSessionId, "plan_rejected", { planSha: l.plan.sha, ...words ? { text: words } : {} }, now);
+  }
+  const fresh = keysIn(prompt).filter((k) => !l.named.includes(k)).slice(0, Math.max(0, LIGHT_NAMED_MAX - l.named.length));
+  fresh.forEach((key) => {
+    l = queueLight(l, s.claudeSessionId, "named_key", { itemKey: key }, now);
+  });
+  if (fresh.length) l = { ...l, named: [...l.named, ...fresh] };
+  const text = capturesText(l) ? cut(prompt, LIGHT_PROMPT_MAX) : null;
+  if (text) l = queueLight(l, s.claudeSessionId, "prompt", { text }, now);
+  return { ...s, light: l };
+}
+function applyLightCounts(s, now) {
+  if (!s?.light || !s.light.counts.dirty) return s;
+  const c = s.light.counts;
+  const l = queueLight(s.light, s.claudeSessionId, "counts", {
+    reads: c.reads,
+    codeReads: c.codeReads,
+    turns: c.turns,
+    ...typeof c.msToPlan === "number" ? { msToPlan: c.msToPlan } : {}
+  }, now);
+  return { ...s, light: { ...l, counts: { ...c, dirty: false, sentAt: new Date(now).toISOString() } } };
+}
+function applyLightEnd(s, reason, now) {
+  const counted = applyLightCounts(s, now);
+  if (!counted?.light) return counted;
+  return { ...counted, light: queueLight(counted.light, counted.claudeSessionId, "end", { reason: typeof reason === "string" && reason ? reason.slice(0, 40) : "other" }, now) };
+}
+function lightEventsUrlOf(s, base) {
+  return watchUrlOf(s, base).replace(/\/watch$/, "/light/events");
+}
+async function flushLight(path, opts) {
+  const s = readState(path);
+  if (!s?.light || !s.sessionId || !s.watchToken || !s.light.spool.length) return { posted: 0, left: s?.light?.spool.length ?? 0, stopped: false };
+  if (s.light.retryAt && Date.parse(s.light.retryAt) > opts.now) return { posted: 0, left: s.light.spool.length, stopped: false };
+  const url = lightEventsUrlOf(s, apiBase(opts.env));
+  let posted = 0;
+  for (const ev of s.light.spool.slice(0, opts.max ?? LIGHT_POSTS_PER_HOOK)) {
+    const res = await postWatchJson(url, s.watchToken, ev, { timeoutMs: opts.timeoutMs ?? LIGHT_POST_TIMEOUT_MS, readOk: true, ...opts.fetch ? { fetch: opts.fetch } : {} });
+    const body = await res.json();
+    const latest = readState(path);
+    if (!latest?.light) return { posted, left: 0, stopped: true };
+    if (res.status === 200) {
+      posted += 1;
+      const block = body && typeof body.light === "object" && body.light ? body.light : null;
+      const next = {
+        ...latest.light,
+        spool: latest.light.spool.filter((e) => e.key !== ev.key),
+        retryAt: null,
+        ...block?.capture === "off" || block?.capture === "full" ? { capture: block.capture } : {},
+        ...typeof block?.state === "string" ? { state: block.state } : {}
+      };
+      writeState(path, { ...latest, light: next });
+      continue;
+    }
+    if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 409) {
+      writeState(path, { ...latest, light: null });
+      return { posted, left: 0, stopped: true };
+    }
+    if (res.status === 429) {
+      const ra = Number(body?.retryAfter);
+      const wait = Number.isFinite(ra) && ra > 0 ? Math.min(ra, 300) : 5;
+      writeState(path, { ...latest, light: { ...latest.light, retryAt: new Date(opts.now + wait * 1e3).toISOString() } });
+    }
+    break;
+  }
+  return { posted, left: readState(path)?.light?.spool.length ?? 0, stopped: false };
+}
+function changeLight(path, change) {
+  const s = readState(path);
+  if (!s?.light) return false;
+  const next = change(s);
+  if (!next || next === s) return false;
+  writeState(path, next);
+  return true;
 }
 
 // packages/client/src/hooks/main.ts
@@ -509,20 +639,24 @@ async function run({ stdin, env, now, send, fetch }) {
       const settled = readState(path)?.awaitingLocalApproval ? { event, ...await persist(path, (s) => applyApprovalSettled(s), opts) } : { event, wrote: false, heartbeat: "none" };
       if (event === "PostToolUseFailure") return settled;
       const prompt = event === "UserPromptSubmit";
+      changeLight(path, (s) => prompt ? applyLightPrompt(s, input.prompt, now) : applyLightCounts(s, now));
+      const light = readState(path)?.light?.spool.length ? await flushLight(path, { env, now, ...fetch ? { fetch } : {} }) : void 0;
       const earlier = prompt ? takeNotice(path) : null;
       const text = prompt ? turnText(input.prompt) : finalReply(input);
       const forgeLink = readState(path)?.forge?.route !== "share";
       const copy = await copyTurn(path, text ? { role: prompt ? "user" : "assistant", text } : null, { env, now, ...fetch ? { fetch } : {} });
       const notice = earlier ?? (prompt && copy.detached ? takeNotice(path) : null);
       const lines = [notice, prompt && forgeLink && copy.key && !copy.detached ? turnKeyLine(copy.key) : null].filter((l) => !!l);
-      return { ...settled, copy, ...lines.length ? { output: JSON.stringify(promptContext(lines.join("\n"))) } : {} };
+      return { ...settled, copy, ...light ? { light } : {}, ...lines.length ? { output: JSON.stringify(promptContext(lines.join("\n"))) } : {} };
     }
     case "SessionEnd": {
+      changeLight(path, (st) => applyLightEnd(st, input.reason, now));
+      const light = readState(path)?.light?.spool.length ? await flushLight(path, { env, now, timeoutMs: LIGHT_END_POST_TIMEOUT_MS, max: 2, ...fetch ? { fetch } : {} }) : void 0;
       const s = readState(path);
       let closed;
       if (s?.sessionId && s.watchToken) closed = await closeCall(watchUrlOf(s, apiBase(env)), s.watchToken, { timeoutMs: CLOSE_TIMEOUT_MS, ...fetch ? { fetch } : {} });
       removeState(path);
-      return { event, wrote: false, heartbeat: "none", removed: true, ...closed !== void 0 ? { closed } : {} };
+      return { event, wrote: false, heartbeat: "none", removed: true, ...closed !== void 0 ? { closed } : {}, ...light ? { light } : {} };
     }
     default:
       return { event, wrote: false, heartbeat: "none" };

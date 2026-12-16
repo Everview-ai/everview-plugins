@@ -1,6 +1,6 @@
 ---
 name: forge
-description: "Plan a piece of work into Everview with Forge: reads the person's workstream, asks only what blocks a sound plan (here, or in Everview), keeps one Forge conversation with the Ever panel, and posts a plan of work items with estimates and owner suggestions that the person confirms in Everview. Use when the user wants work planned, broken down or added to their Everview board."
+description: "Forge: plan a piece of work into Everview: reads the person's workstream, asks only what blocks a sound plan (here, or in Everview), keeps one Forge conversation with the Ever panel, and posts a plan of work items with estimates and owner suggestions that the person confirms in Everview. Use when the user wants work planned, broken down or added to their Everview board."
 argument-hint: "[what to plan]"
 ---
 
@@ -14,9 +14,10 @@ Everview checks every rule here at its own boundary, whatever this page says. A 
 plan whose ids no read returned, or a call over the run's budget is refused by Everview. A refusal means: change what
 it names, or stop.
 
-**Check first.** Claude Code drops this plugin's `everview` server when the claude.ai Ever connector points at the same
+**Check first,** from the tool names already in this conversation; never call ToolSearch for this check. Claude Code
+drops this plugin's `everview` server when the claude.ai Ever connector points at the same
 Everview, and its tools then come from the connector (`mcp__claude_ai_…__everview_agent_*`), which would run this
-session as a chat. If no `mcp__plugin_everview_everview__` tool is available but such a connector tool is, tell the
+session as a chat. If no `mcp__plugin_everview_everview__` tool is listed but such a connector tool is, tell the
 user "Ever: Claude Code is using the claude.ai Ever connector instead of this plugin's Everview server, so this session would run as a chat. Disable 'claude.ai ever' in /mcp, reload, then authenticate plugin:everview:everview." and stop. Never use the connector's tools from this skill.
 
 ## Rules that always hold
@@ -57,7 +58,7 @@ are none, ask the user for a work item key in the workstream.
 
 ### 1a. Register
 
-If this session already registered with Everview (a Share session: you hold its `sessionId`), keep that session and go
+If this session already registered with Everview (a Remote agent session: you hold its `sessionId`), keep that session and go
 to 1b. Otherwise call `everview_agent_session_register` with:
 - `mode`: `forge`;
 - `clientKind`: `claude-code`;

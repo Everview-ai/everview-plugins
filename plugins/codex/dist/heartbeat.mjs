@@ -14,6 +14,10 @@ var PLAN_TOOLS = [
   "everview_agent_blocker_answer_get",
   "everview_agent_run_finish"
 ];
+var LIGHT_QA_MAX = 2e3;
+function offerShaInput(question, labels) {
+  return JSON.stringify({ question, labels: [...labels] });
+}
 var FORGE_CONVERSATION_DOORS = [
   "everview_forge_start",
   "everview_forge_conversations",
@@ -349,6 +353,27 @@ async function sendHeartbeat(request, fetchImpl) {
   return { sent: false, reason: r.kind === "unauthorized" ? "unauthorized" : r.reason };
 }
 
+// packages/client/src/hooks/post.ts
+async function postWatchJson(url, token, body, opts) {
+  const f = opts.fetch ?? globalThis.fetch;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs);
+  try {
+    const res = await f(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+      signal: ctrl.signal
+    });
+    const parsed = res.status === 200 && !opts.readOk ? null : await res.json().catch(() => null);
+    return { status: res.status, json: async () => parsed };
+  } catch {
+    return { status: 0, json: async () => null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // packages/client/src/hooks/forge.ts
 var TURN_POST_TIMEOUT_MS = 3e3;
 var POSTS_PER_HOOK = 6;
@@ -410,30 +435,24 @@ function turnsUrlOf(s, base) {
   return watchUrlOf(s, base).replace(/\/watch$/, s.forge?.route === "share" ? "/share/turns" : "/forge/turns");
 }
 async function postTurn(url, token, turn, fetchImpl) {
-  const f = fetchImpl ?? globalThis.fetch;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), TURN_POST_TIMEOUT_MS);
-  try {
-    const res = await f(url, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-      body: JSON.stringify({ conversationId: turn.conversationId, epoch: turn.epoch, role: turn.role, text: turn.text, key: turn.key, at: turn.at }),
-      signal: ctrl.signal
-    });
-    if (res.status === 200) return { kind: "accepted" };
-    if (res.status === 401 || res.status === 403) return { kind: "unauthorized" };
-    const body = await res.json().catch(() => null);
-    if (res.status === 409 && body?.code === FORGE_DETACHED) return { kind: "detached", attachedTo: typeof body.attachedTo === "string" ? body.attachedTo : null };
-    if (res.status === 429) {
-      const ra = Number(body?.retryAfter);
-      return { kind: "rate-limited", retryAfterS: Number.isFinite(ra) && ra > 0 ? Math.min(ra, 300) : 5 };
-    }
-    return { kind: "failed" };
-  } catch {
-    return { kind: "failed" };
-  } finally {
-    clearTimeout(timer);
+  const res = await postWatchJson(url, token, {
+    conversationId: turn.conversationId,
+    epoch: turn.epoch,
+    role: turn.role,
+    text: turn.text,
+    key: turn.key,
+    at: turn.at
+  }, { timeoutMs: TURN_POST_TIMEOUT_MS, ...fetchImpl ? { fetch: fetchImpl } : {} });
+  if (res.status === 0) return { kind: "failed" };
+  if (res.status === 200) return { kind: "accepted" };
+  if (res.status === 401 || res.status === 403) return { kind: "unauthorized" };
+  const body = await res.json();
+  if (res.status === 409 && body?.code === FORGE_DETACHED) return { kind: "detached", attachedTo: typeof body.attachedTo === "string" ? body.attachedTo : null };
+  if (res.status === 429) {
+    const ra = Number(body?.retryAfter);
+    return { kind: "rate-limited", retryAfterS: Number.isFinite(ra) && ra > 0 ? Math.min(ra, 300) : 5 };
   }
+  return { kind: "failed" };
 }
 async function copyTurn(path, turn, opts) {
   const none = { queued: false, posted: 0, left: 0, detached: false };
@@ -475,6 +494,166 @@ async function copyTurn(path, turn, opts) {
     break;
   }
   return { queued, posted, left: readState(path)?.forge?.spool.length ?? 0, detached: false, ...key ? { key } : {} };
+}
+
+// packages/client/src/hooks/light.ts
+import { createHash } from "node:crypto";
+var LIGHT_POST_TIMEOUT_MS = 3e3;
+var LIGHT_POSTS_PER_HOOK = 6;
+var LIGHT_SPOOL_MAX = 500;
+var CODE_READ_TOOLS = /* @__PURE__ */ new Set(["Read", "Grep", "Glob", "LS", "NotebookRead"]);
+var EVERVIEW_TOOL = /^mcp__(?:plugin_everview_everview|everview)__(everview_[a-z_]+)$/;
+var CODEX_TOOL = /^mcp__everview__/;
+var sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
+var isError = (resp) => !!resp && typeof resp === "object" && resp.isError === true;
+function lightOf(block, prev) {
+  const capture = block.capture === "off" ? "off" : "full";
+  return {
+    capture,
+    ...typeof block.state === "string" ? { state: block.state } : {},
+    offer: prev?.offer ?? null,
+    plan: prev?.plan ?? null,
+    firstPlanKeptAt: prev?.firstPlanKeptAt ?? null,
+    firstPromptAt: prev?.firstPromptAt ?? null,
+    named: prev?.named ?? [],
+    counts: prev?.counts ?? { reads: {}, codeReads: 0, turns: 0, sentAt: null, dirty: false },
+    seq: prev?.seq ?? 0,
+    spool: prev?.spool ?? [],
+    retryAt: prev?.retryAt ?? null
+  };
+}
+function queueLight(light, claudeSessionId, kind, fields, now) {
+  const ev = { ...fields, key: `${claudeSessionId}:l${light.seq}`, at: new Date(now).toISOString(), kind };
+  return { ...light, seq: light.seq + 1, spool: [...light.spool, ev].slice(-LIGHT_SPOOL_MAX) };
+}
+var capturesText = (l) => l.capture === "full" && l.state !== "declined";
+function choiceOfLabel(label, explicit) {
+  if (typeof explicit === "string" && explicit) return explicit;
+  if (label === "New task") return "new";
+  if (label === "Not now") return "not_now";
+  if (/^Take \S+$/.test(label)) return "existing_take";
+  if (/^On \S+$/.test(label)) return "existing";
+  return "other";
+}
+function offerOf(out, numbered) {
+  const offer = out && typeof out.offer === "object" ? out.offer : null;
+  const ask = out && typeof out.ask === "object" ? out.ask : null;
+  if (!offer || !ask || typeof offer.offerId !== "string" || typeof offer.sha !== "string" || typeof ask.question !== "string") return null;
+  const options = Array.isArray(ask.options) ? ask.options : [];
+  const parsed = options.filter((o) => o && typeof o.label === "string").map((o) => ({ label: o.label, choice: choiceOfLabel(o.label, o.choice) }));
+  if (!parsed.length) return null;
+  return { offerId: offer.offerId, sha: offer.sha, question: ask.question, options: parsed, ...numbered ? { numbered: true } : {} };
+}
+function askedOf(input) {
+  const resp = input.tool_response && typeof input.tool_response === "object" ? input.tool_response : {};
+  const inp = input.tool_input && typeof input.tool_input === "object" ? input.tool_input : {};
+  const qs = Array.isArray(resp.questions) ? resp.questions : Array.isArray(inp.questions) ? inp.questions : [];
+  const questions = qs.filter((q) => q && typeof q.question === "string").map((q) => ({
+    question: q.question,
+    labels: (Array.isArray(q.options) ? q.options : []).map((o) => o && typeof o.label === "string" ? o.label : "").filter(Boolean)
+  }));
+  const raw = resp.answers && typeof resp.answers === "object" ? resp.answers : {};
+  const answers = {};
+  Object.entries(raw).forEach(([k, v]) => {
+    if (typeof v === "string") answers[k] = v;
+  });
+  return { questions, answers };
+}
+function applyAsked(s, light, input, now) {
+  const { questions, answers } = askedOf(input);
+  let l = light;
+  const offer = l.offer;
+  const offerQ = offer ? questions.find((q) => q.question === offer.question) ?? (questions.length === 1 ? questions[0] : void 0) : void 0;
+  if (offer && offerQ && typeof answers[offerQ.question] === "string") {
+    const answer = answers[offerQ.question];
+    const choice = offer.options.find((o) => o.label === answer)?.choice ?? "other";
+    l = queueLight(l, s.claudeSessionId, "offer_answer", { offerId: offer.offerId, sha: sha256(offerShaInput(offerQ.question, offerQ.labels)), choice }, now);
+    if (choice !== "other") l = { ...l, offer: null, ...choice === "not_now" ? { state: "declined" } : {} };
+  }
+  if (capturesText(l)) {
+    questions.filter((q) => q !== offerQ && typeof answers[q.question] === "string").forEach((q) => {
+      l = queueLight(l, s.claudeSessionId, "local_question", { question: q.question.slice(0, LIGHT_QA_MAX), answer: answers[q.question].slice(0, LIGHT_QA_MAX) }, now);
+    });
+  }
+  return l;
+}
+function planText(input) {
+  const inp = input.tool_input && typeof input.tool_input === "object" ? input.tool_input : null;
+  return typeof inp?.plan === "string" && inp.plan.trim() ? inp.plan : null;
+}
+function applyLightToolResult(s, input, now) {
+  if (!s || !s.sessionId) return s;
+  const name = typeof input.tool_name === "string" ? input.tool_name : "";
+  const bare = EVERVIEW_TOOL.exec(name)?.[1] ?? null;
+  if (bare === "everview_agent_start" && !isError(input.tool_response)) {
+    const out = toolResultJson(input.tool_response);
+    const block = out && typeof out.light === "object" && out.light ? out.light : null;
+    if (block) return { ...s, light: lightOf(block, s.light) };
+    return s;
+  }
+  if (!s.light) return s;
+  let l = s.light;
+  if (bare) l = { ...l, counts: { ...l.counts, reads: { ...l.counts.reads, [bare]: (l.counts.reads[bare] ?? 0) + 1 }, dirty: true } };
+  else if (CODE_READ_TOOLS.has(name)) l = { ...l, counts: { ...l.counts, codeReads: l.counts.codeReads + 1, dirty: true } };
+  if (bare === "everview_agent_propose" && !isError(input.tool_response)) {
+    const offer = offerOf(toolResultJson(input.tool_response), CODEX_TOOL.test(name));
+    if (offer) l = { ...l, offer, state: "offered" };
+  }
+  if (name === "AskUserQuestion") l = applyAsked(s, l, input, now);
+  if (name === "ExitPlanMode" && !isError(input.tool_response)) {
+    const plan = planText(input);
+    const planSha = plan ? sha256(plan) : l.plan?.sha;
+    if (planSha) {
+      const first = !l.firstPlanKeptAt;
+      const msToPlan = first && l.firstPromptAt ? Math.max(0, now - Date.parse(l.firstPromptAt)) : void 0;
+      l = queueLight({ ...l, plan: null, ...first ? { firstPlanKeptAt: new Date(now).toISOString() } : {} }, s.claudeSessionId, "plan_kept", { planSha }, now);
+      if (msToPlan !== void 0) l = { ...l, counts: { ...l.counts, msToPlan, dirty: true } };
+    }
+  }
+  return { ...s, light: l };
+}
+function lightUrgent(s) {
+  return !!s?.light?.spool.some((e) => e.kind === "offer_answer" || e.kind === "named_key");
+}
+function lightEventsUrlOf(s, base) {
+  return watchUrlOf(s, base).replace(/\/watch$/, "/light/events");
+}
+async function flushLight(path, opts) {
+  const s = readState(path);
+  if (!s?.light || !s.sessionId || !s.watchToken || !s.light.spool.length) return { posted: 0, left: s?.light?.spool.length ?? 0, stopped: false };
+  if (s.light.retryAt && Date.parse(s.light.retryAt) > opts.now) return { posted: 0, left: s.light.spool.length, stopped: false };
+  const url = lightEventsUrlOf(s, apiBase(opts.env));
+  let posted = 0;
+  for (const ev of s.light.spool.slice(0, opts.max ?? LIGHT_POSTS_PER_HOOK)) {
+    const res = await postWatchJson(url, s.watchToken, ev, { timeoutMs: opts.timeoutMs ?? LIGHT_POST_TIMEOUT_MS, readOk: true, ...opts.fetch ? { fetch: opts.fetch } : {} });
+    const body = await res.json();
+    const latest = readState(path);
+    if (!latest?.light) return { posted, left: 0, stopped: true };
+    if (res.status === 200) {
+      posted += 1;
+      const block = body && typeof body.light === "object" && body.light ? body.light : null;
+      const next = {
+        ...latest.light,
+        spool: latest.light.spool.filter((e) => e.key !== ev.key),
+        retryAt: null,
+        ...block?.capture === "off" || block?.capture === "full" ? { capture: block.capture } : {},
+        ...typeof block?.state === "string" ? { state: block.state } : {}
+      };
+      writeState(path, { ...latest, light: next });
+      continue;
+    }
+    if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 409) {
+      writeState(path, { ...latest, light: null });
+      return { posted, left: 0, stopped: true };
+    }
+    if (res.status === 429) {
+      const ra = Number(body?.retryAfter);
+      const wait = Number.isFinite(ra) && ra > 0 ? Math.min(ra, 300) : 5;
+      writeState(path, { ...latest, light: { ...latest.light, retryAt: new Date(opts.now + wait * 1e3).toISOString() } });
+    }
+    break;
+  }
+  return { posted, left: readState(path)?.light?.spool.length ?? 0, stopped: false };
 }
 
 // packages/client/src/hooks/main.ts
@@ -528,14 +707,17 @@ async function run({ stdin, env, now, send, fetch }) {
   if (prev && !prev.sessionId && !applyPostToolUse(prev, input, now).state?.sessionId) return { exitCode: 0, wrote: false, heartbeat: "none" };
   const change = (s) => {
     const r2 = applyPostToolUse(s, input, now);
-    return { ...r2, state: applyForgeToolResult(r2.state, input) };
+    return { ...r2, state: applyLightToolResult(applyForgeToolResult(r2.state, input), input, now) };
   };
   const r = await persist(path, change, { env, now, ...send ? { send } : {} });
+  const after = readState(path);
+  const lightPosted = after?.light?.spool.length && (lightUrgent(after) || /^mcp__(?:plugin_everview_everview|everview)__/.test(String(input.tool_name))) ? (await flushLight(path, { env, now, ...fetch ? { fetch } : {} })).posted : void 0;
+  const lit = lightPosted !== void 0 ? { lightPosted } : {};
   if (forgeDoorOf(input.tool_name) && (readState(path)?.forge?.spool.length ?? 0) > 0) {
     const c = await copyTurn(path, null, { env, now, ...fetch ? { fetch } : {} });
-    return { exitCode: 0, ...r, flushed: c.posted };
+    return { exitCode: 0, ...r, ...lit, flushed: c.posted };
   }
-  return { exitCode: 0, ...r };
+  return { exitCode: 0, ...r, ...lit };
 }
 runMain(import.meta.url, async (io) => (await run({ stdin: io.stdin(), env: process.env, now: Date.now() })).exitCode);
 export {

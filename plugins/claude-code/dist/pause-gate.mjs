@@ -134,6 +134,13 @@ function readState(path) {
     return null;
   }
 }
+function writeState(path, state) {
+  mkdirSync(dirname(path), { recursive: true, mode: 448 });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(state), { mode: 384 });
+  chmodSync(tmp, 384);
+  renameSync(tmp, path);
+}
 function pluginDataDir(env) {
   return env.CLAUDE_PLUGIN_DATA || env.PLUGIN_DATA || void 0;
 }
@@ -156,6 +163,40 @@ function decidePreToolUse(state, toolName, _now) {
 function preToolUseOutput(d) {
   if (d.decision !== "deny") return null;
   return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: d.reason } };
+}
+
+// packages/client/src/hooks/light.ts
+import { createHash } from "node:crypto";
+var LIGHT_SPOOL_MAX = 500;
+var sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
+function queueLight(light, claudeSessionId, kind, fields, now) {
+  const ev = { ...fields, key: `${claudeSessionId}:l${light.seq}`, at: new Date(now).toISOString(), kind };
+  return { ...light, seq: light.seq + 1, spool: [...light.spool, ev].slice(-LIGHT_SPOOL_MAX) };
+}
+function planText(input) {
+  const inp = input.tool_input && typeof input.tool_input === "object" ? input.tool_input : null;
+  return typeof inp?.plan === "string" && inp.plan.trim() ? inp.plan : null;
+}
+function planSteps(plan) {
+  return plan.split("\n").filter((l) => /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(l)).length;
+}
+function applyLightPlanShown(s, input, now) {
+  if (!s?.light || input.tool_name !== "ExitPlanMode") return s;
+  const plan = planText(input);
+  if (!plan) return s;
+  let l = s.light;
+  if (l.plan) l = queueLight(l, s.claudeSessionId, "plan_rejected", { planSha: l.plan.sha }, now);
+  const planSha = sha256(plan);
+  l = queueLight({ ...l, plan: { sha: planSha, at: new Date(now).toISOString() } }, s.claudeSessionId, "plan_proposed", { planSha, chars: plan.length, steps: planSteps(plan) }, now);
+  return { ...s, light: l };
+}
+function changeLight(path, change) {
+  const s = readState(path);
+  if (!s?.light) return false;
+  const next = change(s);
+  if (!next || next === s) return false;
+  writeState(path, next);
+  return true;
 }
 
 // packages/client/src/hooks/main.ts
@@ -191,6 +232,12 @@ function run({ stdin, env, now }) {
   const input = JSON.parse(stdin || "{}");
   const dataDir = pluginDataDir(env);
   const path = dataDir ? statePath(dataDir, input.session_id) : null;
+  if (path && input.tool_name === "ExitPlanMode") {
+    try {
+      changeLight(path, (s) => applyLightPlanShown(s, input, now));
+    } catch {
+    }
+  }
   const out = preToolUseOutput(decidePreToolUse(path ? readState(path) : null, input.tool_name, now));
   return { stdout: out ? JSON.stringify(out) : "", exitCode: 0 };
 }
