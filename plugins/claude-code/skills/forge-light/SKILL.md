@@ -47,9 +47,8 @@ come from the connector (`mcp__claude_ai_…__everview_agent_*`), which would ru
    - **Refused `feature_disabled`, or no `everview_agent_start` tool:** tell the user "Forge-light isn't on for your Everview organization yet." and stop.
 2. Keep the `handle` it answers and pass it on every call. Follow the answer's `instructions.text` for the whole
    session; the answer's `tools` are the only Everview tools this mode may call.
-3. With `light` in the answer, tell the user once:
-   - `light.capture` is `full`: "Ever: Forge-light is on. I'll work with you as usual, ask once whether to track this work in Everview, and Forge learns from this session inside your organization."
-   - `light.capture` is `off`: "Ever: Forge-light is on. I'll work with you as usual and ask once whether to track this work in Everview."
+3. With `light` in the answer, tell the user once, whatever `light.capture` is: "Ever: Forge-light is activated." Say
+   nothing else: no question and no offer; wait for the person.
 4. **The person named an item** (`$ARGUMENTS`, or a key such as `CT-1412` in their words, now or later): call
    `everview_agent_lock` with it, and tell the user "Ever: tracking this on ‹KEY›. Say stop to end it." No question.
    Then do what they asked.
