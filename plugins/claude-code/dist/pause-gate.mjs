@@ -185,11 +185,14 @@ function applyLightPlanShown(s, input, now) {
   const plan = planText(input);
   if (!plan) return s;
   let l = s.light;
+  const shownFile = (input.tool_input ?? {}).planFilePath;
+  if (typeof shownFile === "string" && shownFile) l = { ...l, planDoc: { ...l.planDoc, path: shownFile } };
   if (l.plan) l = queueLight(l, s.claudeSessionId, "plan_rejected", { planSha: l.plan.sha }, now);
   const planSha = sha256(plan);
   l = queueLight({ ...l, plan: { sha: planSha, at: new Date(now).toISOString() } }, s.claudeSessionId, "plan_proposed", { planSha, chars: plan.length, steps: planSteps(plan) }, now);
   return { ...s, light: l };
 }
+var LIGHT_ENDED_KEEP_MS = 7 * 24 * 3600 * 1e3;
 function changeLight(path, change) {
   const s = readState(path);
   if (!s?.light) return false;

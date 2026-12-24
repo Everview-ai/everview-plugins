@@ -15,6 +15,8 @@ var PLAN_TOOLS = [
   "everview_agent_run_finish"
 ];
 var LIGHT_QA_MAX = 2e3;
+var LIGHT_PLAN_TEXT_MAX = 2e5;
+var LIGHT_PLAN_TITLE_MAX = 200;
 function offerShaInput(question, labels) {
   return JSON.stringify({ question, labels: [...labels] });
 }
@@ -501,6 +503,15 @@ async function copyTurn(path, turn, opts) {
 
 // packages/client/src/hooks/light.ts
 import { createHash } from "node:crypto";
+import {
+  chmodSync as chmodSync2,
+  readdirSync as readdirSync2,
+  readFileSync as readFileSync2,
+  rmSync as rmSync2,
+  statSync,
+  writeFileSync as writeFileSync2
+} from "node:fs";
+import { basename, dirname as dirname2, join as join2 } from "node:path";
 var LIGHT_POST_TIMEOUT_MS = 3e3;
 var LIGHT_POSTS_PER_HOOK = 6;
 var LIGHT_SPOOL_MAX = 500;
@@ -509,11 +520,24 @@ var EVERVIEW_TOOL = /^mcp__(?:plugin_everview_everview|everview)__(everview_[a-z
 var CODEX_TOOL = /^mcp__everview__/;
 var sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 var isError = (resp) => !!resp && typeof resp === "object" && resp.isError === true;
+var tracking = (l) => l.state === "tracking";
+function blockFields(block) {
+  if (!block) return {};
+  const item = block.item && typeof block.item === "object" ? block.item : null;
+  return {
+    ...typeof block.state === "string" && block.state !== "ended" ? { state: block.state } : {},
+    ...item && typeof item.key === "string" ? { itemKey: item.key } : {},
+    ...block.state === "watching" || block.state === "declined" ? { itemKey: null } : {}
+  };
+}
+var bumpSignal = (l) => ({ ...l, notes: { turns: l.notes?.turns ?? 0, signals: (l.notes?.signals ?? 0) + 1, remindedAt: l.notes?.remindedAt ?? null } });
 function lightOf(block, prev) {
   const capture = block.capture === "off" ? "off" : "full";
   return {
     capture,
-    ...typeof block.state === "string" ? { state: block.state } : {},
+    ...blockFields(block),
+    planDoc: prev?.planDoc ?? null,
+    notes: prev?.notes ?? { turns: 0, signals: 0, remindedAt: null },
     offer: prev?.offer ?? null,
     plan: prev?.plan ?? null,
     firstPlanKeptAt: prev?.firstPlanKeptAt ?? null,
@@ -530,6 +554,7 @@ function queueLight(light, claudeSessionId, kind, fields, now) {
   return { ...light, seq: light.seq + 1, spool: [...light.spool, ev].slice(-LIGHT_SPOOL_MAX) };
 }
 var capturesText = (l) => l.capture === "full" && l.state !== "declined";
+var sendsJudgements = (l) => capturesText(l) || tracking(l);
 function choiceOfLabel(label, explicit) {
   if (typeof explicit === "string" && explicit) return explicit;
   if (label === "New task") return "new";
@@ -573,9 +598,9 @@ function applyAsked(s, light, input, now) {
     l = queueLight(l, s.claudeSessionId, "offer_answer", { offerId: offer.offerId, sha: sha256(offerShaInput(offerQ.question, offerQ.labels)), choice }, now);
     if (choice !== "other") l = { ...l, offer: null, ...choice === "not_now" ? { state: "declined" } : {} };
   }
-  if (capturesText(l)) {
+  if (sendsJudgements(l)) {
     questions.filter((q) => q !== offerQ && typeof answers[q.question] === "string").forEach((q) => {
-      l = queueLight(l, s.claudeSessionId, "local_question", { question: q.question.slice(0, LIGHT_QA_MAX), answer: answers[q.question].slice(0, LIGHT_QA_MAX) }, now);
+      l = bumpSignal(queueLight(l, s.claudeSessionId, "local_question", { question: q.question.slice(0, LIGHT_QA_MAX), answer: answers[q.question].slice(0, LIGHT_QA_MAX) }, now));
     });
   }
   return l;
@@ -595,7 +620,14 @@ function applyLightToolResult(s, input, now) {
     return s;
   }
   if (!s.light) return s;
-  let l = s.light;
+  let l = s.light.endedAt ? { ...s.light, endedAt: null } : s.light;
+  if (bare && !isError(input.tool_response)) {
+    const out = toolResultJson(input.tool_response);
+    l = { ...l, ...blockFields(out && typeof out.light === "object" && out.light ? out.light : null) };
+    if (bare === "everview_agent_progress" || bare === "everview_agent_capture") l = { ...l, notes: { turns: 0, signals: 0, remindedAt: l.notes?.remindedAt ?? null } };
+  }
+  const planFile = planFileOf(input);
+  if (planFile && !isError(input.tool_response)) l = { ...l, planDoc: { ...l.planDoc, path: planFile } };
   if (bare) l = { ...l, counts: { ...l.counts, reads: { ...l.counts.reads, [bare]: (l.counts.reads[bare] ?? 0) + 1 }, dirty: true } };
   else if (CODE_READ_TOOLS.has(name)) l = { ...l, counts: { ...l.counts, codeReads: l.counts.codeReads + 1, dirty: true } };
   if (bare === "everview_agent_propose" && !isError(input.tool_response)) {
@@ -615,8 +647,65 @@ function applyLightToolResult(s, input, now) {
   }
   return { ...s, light: l };
 }
+var LIGHT_ENDED_KEEP_MS = 7 * 24 * 3600 * 1e3;
 function lightUrgent(s) {
-  return !!s?.light?.spool.some((e) => e.kind === "offer_answer" || e.kind === "named_key");
+  return !!s?.light?.spool.some((e) => e.kind === "offer_answer" || e.kind === "named_key" || e.kind === "plan_document" && e.status === "approved");
+}
+var PLAN_EDIT_TOOLS = /* @__PURE__ */ new Set(["Write", "Edit", "MultiEdit"]);
+function planFileOf(input) {
+  if (typeof input.tool_name !== "string" || !PLAN_EDIT_TOOLS.has(input.tool_name)) return null;
+  const p = (input.tool_input ?? {}).file_path;
+  if (typeof p !== "string" || !/\.md$/i.test(p)) return null;
+  return input.permission_mode === "plan" || /[\\/]\.claude[\\/]plans[\\/]/.test(p) ? p : null;
+}
+function planTitle(text) {
+  const m = /^#{1,3}[ \t]+(.+?)[ \t]*$/m.exec(text);
+  return m ? m[1].slice(0, LIGHT_PLAN_TITLE_MAX) : null;
+}
+function planCopyPath(statePath2, planSha) {
+  return join2(dirname2(statePath2), `${basename(statePath2, ".json")}.plan-${planSha.slice(0, 16)}.md`);
+}
+function removePlanCopies(statePath2) {
+  const prefix = `${basename(statePath2, ".json")}.plan-`;
+  try {
+    readdirSync2(dirname2(statePath2)).filter((n) => n.startsWith(prefix)).forEach((n) => rmSync2(join2(dirname2(statePath2), n), { force: true }));
+  } catch {
+  }
+}
+function readText(path, maxBytes) {
+  try {
+    return statSync(path).size <= maxBytes ? readFileSync2(path, "utf8") : null;
+  } catch {
+    return null;
+  }
+}
+function syncPlanDoc(path, opts) {
+  const s = readState(path);
+  const l = s?.light;
+  if (!s || !l || !tracking(l)) return false;
+  const raw = (l.planDoc?.path ? readText(l.planDoc.path, 4 * LIGHT_PLAN_TEXT_MAX) : null) ?? (typeof opts.text === "string" ? opts.text : null);
+  const whole = raw ? raw.replace(/\r\n/g, "\n").trim() : "";
+  if (!whole) return false;
+  const truncated = whole.length > LIGHT_PLAN_TEXT_MAX;
+  const text = truncated ? whole.slice(0, LIGHT_PLAN_TEXT_MAX) : whole;
+  const planSha = sha256(text);
+  const sent = l.planDoc;
+  if (sent?.sentSha === planSha && (sent.sentStatus === opts.status || sent.sentStatus === "approved")) return false;
+  const stale = l.spool.filter((e) => e.kind === "plan_document" && e.status === "draft");
+  stale.forEach((e) => rmSync2(planCopyPath(path, String(e.planSha)), { force: true }));
+  const copy = planCopyPath(path, planSha);
+  writeFileSync2(copy, text, { mode: 384 });
+  chmodSync2(copy, 384);
+  const title = planTitle(text);
+  const queued = queueLight({ ...l, spool: l.spool.filter((e) => !stale.includes(e)) }, s.claudeSessionId, "plan_document", {
+    planSha,
+    status: opts.status,
+    chars: text.length,
+    ...title ? { title } : {},
+    ...truncated ? { truncated: true } : {}
+  }, opts.now);
+  writeState(path, { ...s, light: bumpSignal({ ...queued, planDoc: { ...sent, sentSha: planSha, sentStatus: opts.status } }) });
+  return true;
 }
 function lightEventsUrlOf(s, base) {
   return watchUrlOf(s, base).replace(/\/watch$/, "/light/events");
@@ -628,26 +717,40 @@ async function flushLight(path, opts) {
   const url = lightEventsUrlOf(s, apiBase(opts.env));
   let posted = 0;
   for (const ev of s.light.spool.slice(0, opts.max ?? LIGHT_POSTS_PER_HOOK)) {
-    const res = await postWatchJson(url, s.watchToken, ev, { timeoutMs: opts.timeoutMs ?? LIGHT_POST_TIMEOUT_MS, readOk: true, ...opts.fetch ? { fetch: opts.fetch } : {} });
+    const planCopy = ev.kind === "plan_document" ? planCopyPath(path, String(ev.planSha)) : null;
+    const planBody = planCopy ? readText(planCopy, 8 * LIGHT_PLAN_TEXT_MAX) : null;
+    if (planCopy && planBody === null) {
+      const now = readState(path);
+      if (now?.light) writeState(path, { ...now, light: { ...now.light, spool: now.light.spool.filter((e) => e.key !== ev.key) } });
+      continue;
+    }
+    const res = await postWatchJson(url, s.watchToken, planCopy ? { ...ev, text: planBody } : ev, { timeoutMs: opts.timeoutMs ?? LIGHT_POST_TIMEOUT_MS, readOk: true, ...opts.fetch ? { fetch: opts.fetch } : {} });
     const body = await res.json();
     const latest = readState(path);
     if (!latest?.light) return { posted, left: 0, stopped: true };
     if (res.status === 200) {
       posted += 1;
+      if (planCopy) rmSync2(planCopy, { force: true });
       const block = body && typeof body.light === "object" && body.light ? body.light : null;
       const next = {
         ...latest.light,
         spool: latest.light.spool.filter((e) => e.key !== ev.key),
         retryAt: null,
         ...block?.capture === "off" || block?.capture === "full" ? { capture: block.capture } : {},
-        ...typeof block?.state === "string" ? { state: block.state } : {}
+        ...blockFields(block)
       };
       writeState(path, { ...latest, light: next });
       continue;
     }
     if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 409) {
+      removePlanCopies(path);
       writeState(path, { ...latest, light: null });
       return { posted, left: 0, stopped: true };
+    }
+    if (res.status === 400 || res.status === 413 || res.status === 422) {
+      if (planCopy) rmSync2(planCopy, { force: true });
+      writeState(path, { ...latest, light: { ...latest.light, spool: latest.light.spool.filter((e) => e.key !== ev.key) } });
+      continue;
     }
     if (res.status === 429) {
       const ra = Number(body?.retryAfter);
@@ -660,7 +763,7 @@ async function flushLight(path, opts) {
 }
 
 // packages/client/src/hooks/main.ts
-import { readFileSync as readFileSync2, realpathSync } from "node:fs";
+import { readFileSync as readFileSync3, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 function isMain(moduleUrl, argv1) {
   try {
@@ -672,7 +775,7 @@ function isMain(moduleUrl, argv1) {
 function runMain(moduleUrl, body) {
   if (!isMain(moduleUrl, process.argv[1])) return;
   const io = {
-    stdin: () => readFileSync2(0, "utf8"),
+    stdin: () => readFileSync3(0, "utf8"),
     out: (t) => {
       process.stdout.write(t);
     },
@@ -713,6 +816,10 @@ async function run({ stdin, env, now, send, fetch }) {
     return { ...r2, state: applyLightToolResult(applyForgeToolResult(r2.state, input), input, now) };
   };
   const r = await persist(path, change, { env, now, ...send ? { send } : {} });
+  if (input.tool_name === "ExitPlanMode" && !(input.tool_response && typeof input.tool_response === "object" && input.tool_response.isError === true)) {
+    const plan = input.tool_input && typeof input.tool_input === "object" ? input.tool_input.plan : null;
+    syncPlanDoc(path, { status: "approved", text: typeof plan === "string" ? plan : null, now });
+  }
   const after = readState(path);
   const lightPosted = after?.light?.spool.length && (lightUrgent(after) || /^mcp__(?:plugin_everview_everview|everview)__/.test(String(input.tool_name))) ? (await flushLight(path, { env, now, ...fetch ? { fetch } : {} })).posted : void 0;
   const lit = lightPosted !== void 0 ? { lightPosted } : {};

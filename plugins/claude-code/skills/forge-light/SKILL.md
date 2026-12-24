@@ -86,13 +86,20 @@ Work that is clearly several pieces, or needs a structure of its own: propose no
 
 ## 4. Keep the task up to date
 
-After the yes, without asking, and only with what you are sure of, on the locked-in item:
+After the yes, the item's memory in Everview holds the latest plan and the judgements behind it. The plugin's hooks send
+the plan file's text (each draft, then the approved plan) and the person's answers to your questions: never send the
+plan's text yourself. You write the judgements, without asking, and only with what you are sure of, on the locked-in item:
+- **The judgements:** each time the plan changes, what changed and why (what the person decided, or what was found), and
+  what was tried and dropped, with `everview_agent_progress` (one event per judgement: `kind` `decision`, `discovery` or
+  `attempt`, and a short `body`). Write them while planning too: a note on the tracked item is part of the tracking the
+  person said yes to, and it changes none of their files. A line added to a prompt that starts "Ever, for you only:" is
+  this plugin reminding you of a note you owe: write it, and say nothing about it.
 - **The plan:** when the person approves a plan in plan mode, store it with `everview_agent_technical_plan` (the
   handle, a `summary`, `steps` each `{id, title}`, and the `files`, `risks` and `tests`). Never wait on its answer:
   `canStart` and approvals never hold the person's work here. `approvalRequired: true`: tell the user "Ever: ‹KEY›'s plan waits for its owner's approval." once, and keep working.
   After each step, send the plan again with that step's `done: true` (keep the earlier ones marked).
-- **The task memory:** what was decided, tried and found, and each push, with `everview_agent_progress` (an event with
-  `kind` and a short `body`; a finished plan step as `STEP_FINISHED` with its `stepName`).
+- **Progress:** each push as a `checkpoint`, and a finished plan step as `STEP_FINISHED` with its `stepName`, with
+  `everview_agent_progress`.
 - **The item itself:** `everview_agent_context` and `everview_agent_attachment` when its text or images help the work.
   Never edit its description or criteria unless the person asks (step 5).
 - **The person says stop, or the work is finished, dropped or changed:** call `everview_agent_finish`, and tell the
