@@ -679,18 +679,36 @@ function readText(path, maxBytes) {
     return null;
   }
 }
+function planBody(file, given) {
+  const raw = (file ? readText(file, 4 * LIGHT_PLAN_TEXT_MAX) : null) ?? (typeof given === "string" ? given : null);
+  const whole = raw ? raw.replace(/\r\n/g, "\n").trim() : "";
+  if (!whole) return null;
+  const truncated = whole.length > LIGHT_PLAN_TEXT_MAX;
+  const text = truncated ? whole.slice(0, LIGHT_PLAN_TEXT_MAX) : whole;
+  return { text, planSha: sha256(text), truncated };
+}
+function applyPlanSeen(s, input, now) {
+  if (!s || isError(input.tool_response)) return s;
+  const edited = planFileOf(input);
+  if (edited) return s.plan?.path === edited ? s : { ...s, plan: { ...s.plan, path: edited } };
+  if (input.tool_name !== "ExitPlanMode") return s;
+  const shown = (input.tool_input ?? {}).planFilePath;
+  const file = typeof shown === "string" && shown ? shown : s.plan?.path ?? s.light?.planDoc?.path ?? null;
+  const body = planBody(file, planText(input));
+  if (!body) return s;
+  return { ...s, plan: { path: file, approvedSha: body.planSha, approvedAt: new Date(now).toISOString() } };
+}
 function syncPlanDoc(path, opts) {
   const s = readState(path);
   const l = s?.light;
   if (!s || !l || !tracking(l)) return false;
-  const raw = (l.planDoc?.path ? readText(l.planDoc.path, 4 * LIGHT_PLAN_TEXT_MAX) : null) ?? (typeof opts.text === "string" ? opts.text : null);
-  const whole = raw ? raw.replace(/\r\n/g, "\n").trim() : "";
-  if (!whole) return false;
-  const truncated = whole.length > LIGHT_PLAN_TEXT_MAX;
-  const text = truncated ? whole.slice(0, LIGHT_PLAN_TEXT_MAX) : whole;
-  const planSha = sha256(text);
+  if (opts.onlyFirst && l.planDoc?.sentSha) return false;
+  const body = planBody(l.planDoc?.path ?? s.plan?.path, opts.text);
+  if (!body) return false;
+  const { text, planSha, truncated } = body;
+  const status = opts.status === "approved" || s.plan?.approvedSha === planSha ? "approved" : "draft";
   const sent = l.planDoc;
-  if (sent?.sentSha === planSha && (sent.sentStatus === opts.status || sent.sentStatus === "approved")) return false;
+  if (sent?.sentSha === planSha && (sent.sentStatus === status || sent.sentStatus === "approved")) return false;
   const stale = l.spool.filter((e) => e.kind === "plan_document" && e.status === "draft");
   stale.forEach((e) => rmSync2(planCopyPath(path, String(e.planSha)), { force: true }));
   const copy = planCopyPath(path, planSha);
@@ -699,12 +717,12 @@ function syncPlanDoc(path, opts) {
   const title = planTitle(text);
   const queued = queueLight({ ...l, spool: l.spool.filter((e) => !stale.includes(e)) }, s.claudeSessionId, "plan_document", {
     planSha,
-    status: opts.status,
+    status,
     chars: text.length,
     ...title ? { title } : {},
     ...truncated ? { truncated: true } : {}
   }, opts.now);
-  writeState(path, { ...s, light: bumpSignal({ ...queued, planDoc: { ...sent, sentSha: planSha, sentStatus: opts.status } }) });
+  writeState(path, { ...s, light: bumpSignal({ ...queued, planDoc: { ...sent, sentSha: planSha, sentStatus: status } }) });
   return true;
 }
 function lightEventsUrlOf(s, base) {
@@ -718,13 +736,13 @@ async function flushLight(path, opts) {
   let posted = 0;
   for (const ev of s.light.spool.slice(0, opts.max ?? LIGHT_POSTS_PER_HOOK)) {
     const planCopy = ev.kind === "plan_document" ? planCopyPath(path, String(ev.planSha)) : null;
-    const planBody = planCopy ? readText(planCopy, 8 * LIGHT_PLAN_TEXT_MAX) : null;
-    if (planCopy && planBody === null) {
+    const planBody2 = planCopy ? readText(planCopy, 8 * LIGHT_PLAN_TEXT_MAX) : null;
+    if (planCopy && planBody2 === null) {
       const now = readState(path);
       if (now?.light) writeState(path, { ...now, light: { ...now.light, spool: now.light.spool.filter((e) => e.key !== ev.key) } });
       continue;
     }
-    const res = await postWatchJson(url, s.watchToken, planCopy ? { ...ev, text: planBody } : ev, { timeoutMs: opts.timeoutMs ?? LIGHT_POST_TIMEOUT_MS, readOk: true, ...opts.fetch ? { fetch: opts.fetch } : {} });
+    const res = await postWatchJson(url, s.watchToken, planCopy ? { ...ev, text: planBody2 } : ev, { timeoutMs: opts.timeoutMs ?? LIGHT_POST_TIMEOUT_MS, readOk: true, ...opts.fetch ? { fetch: opts.fetch } : {} });
     const body = await res.json();
     const latest = readState(path);
     if (!latest?.light) return { posted, left: 0, stopped: true };
@@ -760,6 +778,13 @@ async function flushLight(path, opts) {
     break;
   }
   return { posted, left: readState(path)?.light?.spool.length ?? 0, stopped: false };
+}
+async function flushLightAndPlan(path, opts) {
+  const queuedBefore = syncPlanDoc(path, { status: "draft", now: opts.now, onlyFirst: true });
+  const first = await flushLight(path, opts);
+  if (first.stopped || queuedBefore || !syncPlanDoc(path, { status: "draft", now: opts.now, onlyFirst: true })) return first;
+  const second = await flushLight(path, opts);
+  return { posted: first.posted + second.posted, left: second.left, stopped: second.stopped };
 }
 
 // packages/client/src/hooks/main.ts
@@ -810,18 +835,29 @@ async function run({ stdin, env, now, send, fetch }) {
   const path = dataDir ? statePath(dataDir, input.session_id) : null;
   if (!path) return { exitCode: 0, wrote: false, heartbeat: "none" };
   const prev = readState(path);
-  if (prev && !prev.sessionId && !applyPostToolUse(prev, input, now).state?.sessionId) return { exitCode: 0, wrote: false, heartbeat: "none" };
+  if (prev && !prev.sessionId && !applyPostToolUse(prev, input, now).state?.sessionId) {
+    const seen = applyPlanSeen(prev, input, now);
+    if (seen && seen !== prev) writeState(path, seen);
+    return { exitCode: 0, wrote: seen !== prev, heartbeat: "none" };
+  }
+  if (!prev && input.tool_name === "ExitPlanMode" && typeof input.session_id === "string") {
+    const seen = applyPlanSeen({ ...emptyState(input.session_id), cwd: typeof input.cwd === "string" ? input.cwd : null }, input, now);
+    if (seen?.plan) writeState(path, seen);
+    return { exitCode: 0, wrote: !!seen?.plan, heartbeat: "none" };
+  }
   const change = (s) => {
     const r2 = applyPostToolUse(s, input, now);
-    return { ...r2, state: applyLightToolResult(applyForgeToolResult(r2.state, input), input, now) };
+    return { ...r2, state: applyPlanSeen(applyLightToolResult(applyForgeToolResult(r2.state, input), input, now), input, now) };
   };
   const r = await persist(path, change, { env, now, ...send ? { send } : {} });
   if (input.tool_name === "ExitPlanMode" && !(input.tool_response && typeof input.tool_response === "object" && input.tool_response.isError === true)) {
     const plan = input.tool_input && typeof input.tool_input === "object" ? input.tool_input.plan : null;
     syncPlanDoc(path, { status: "approved", text: typeof plan === "string" ? plan : null, now });
   }
+  const everviewTool = /^mcp__(?:plugin_everview_everview|everview)__/.test(String(input.tool_name));
+  if (everviewTool) syncPlanDoc(path, { status: "draft", now, onlyFirst: true });
   const after = readState(path);
-  const lightPosted = after?.light?.spool.length && (lightUrgent(after) || /^mcp__(?:plugin_everview_everview|everview)__/.test(String(input.tool_name))) ? (await flushLight(path, { env, now, ...fetch ? { fetch } : {} })).posted : void 0;
+  const lightPosted = after?.light?.spool.length && (lightUrgent(after) || everviewTool) ? (await flushLightAndPlan(path, { env, now, ...fetch ? { fetch } : {} })).posted : void 0;
   const lit = lightPosted !== void 0 ? { lightPosted } : {};
   if (forgeDoorOf(input.tool_name) && (readState(path)?.forge?.spool.length ?? 0) > 0) {
     const c = await copyTurn(path, null, { env, now, ...fetch ? { fetch } : {} });

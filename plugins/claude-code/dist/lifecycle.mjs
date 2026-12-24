@@ -617,18 +617,25 @@ function readText(path, maxBytes) {
     return null;
   }
 }
+function planBody(file, given) {
+  const raw = (file ? readText(file, 4 * LIGHT_PLAN_TEXT_MAX) : null) ?? (typeof given === "string" ? given : null);
+  const whole = raw ? raw.replace(/\r\n/g, "\n").trim() : "";
+  if (!whole) return null;
+  const truncated = whole.length > LIGHT_PLAN_TEXT_MAX;
+  const text = truncated ? whole.slice(0, LIGHT_PLAN_TEXT_MAX) : whole;
+  return { text, planSha: sha256(text), truncated };
+}
 function syncPlanDoc(path, opts) {
   const s = readState(path);
   const l = s?.light;
   if (!s || !l || !tracking(l)) return false;
-  const raw = (l.planDoc?.path ? readText(l.planDoc.path, 4 * LIGHT_PLAN_TEXT_MAX) : null) ?? (typeof opts.text === "string" ? opts.text : null);
-  const whole = raw ? raw.replace(/\r\n/g, "\n").trim() : "";
-  if (!whole) return false;
-  const truncated = whole.length > LIGHT_PLAN_TEXT_MAX;
-  const text = truncated ? whole.slice(0, LIGHT_PLAN_TEXT_MAX) : whole;
-  const planSha = sha256(text);
+  if (opts.onlyFirst && l.planDoc?.sentSha) return false;
+  const body = planBody(l.planDoc?.path ?? s.plan?.path, opts.text);
+  if (!body) return false;
+  const { text, planSha, truncated } = body;
+  const status = opts.status === "approved" || s.plan?.approvedSha === planSha ? "approved" : "draft";
   const sent = l.planDoc;
-  if (sent?.sentSha === planSha && (sent.sentStatus === opts.status || sent.sentStatus === "approved")) return false;
+  if (sent?.sentSha === planSha && (sent.sentStatus === status || sent.sentStatus === "approved")) return false;
   const stale = l.spool.filter((e) => e.kind === "plan_document" && e.status === "draft");
   stale.forEach((e) => rmSync2(planCopyPath(path, String(e.planSha)), { force: true }));
   const copy = planCopyPath(path, planSha);
@@ -637,12 +644,12 @@ function syncPlanDoc(path, opts) {
   const title = planTitle(text);
   const queued = queueLight({ ...l, spool: l.spool.filter((e) => !stale.includes(e)) }, s.claudeSessionId, "plan_document", {
     planSha,
-    status: opts.status,
+    status,
     chars: text.length,
     ...title ? { title } : {},
     ...truncated ? { truncated: true } : {}
   }, opts.now);
-  writeState(path, { ...s, light: bumpSignal({ ...queued, planDoc: { ...sent, sentSha: planSha, sentStatus: opts.status } }) });
+  writeState(path, { ...s, light: bumpSignal({ ...queued, planDoc: { ...sent, sentSha: planSha, sentStatus: status } }) });
   return true;
 }
 var LIGHT_NOTE_AFTER_TURNS = 2;
@@ -671,13 +678,13 @@ async function flushLight(path, opts) {
   let posted = 0;
   for (const ev of s.light.spool.slice(0, opts.max ?? LIGHT_POSTS_PER_HOOK)) {
     const planCopy = ev.kind === "plan_document" ? planCopyPath(path, String(ev.planSha)) : null;
-    const planBody = planCopy ? readText(planCopy, 8 * LIGHT_PLAN_TEXT_MAX) : null;
-    if (planCopy && planBody === null) {
+    const planBody2 = planCopy ? readText(planCopy, 8 * LIGHT_PLAN_TEXT_MAX) : null;
+    if (planCopy && planBody2 === null) {
       const now = readState(path);
       if (now?.light) writeState(path, { ...now, light: { ...now.light, spool: now.light.spool.filter((e) => e.key !== ev.key) } });
       continue;
     }
-    const res = await postWatchJson(url, s.watchToken, planCopy ? { ...ev, text: planBody } : ev, { timeoutMs: opts.timeoutMs ?? LIGHT_POST_TIMEOUT_MS, readOk: true, ...opts.fetch ? { fetch: opts.fetch } : {} });
+    const res = await postWatchJson(url, s.watchToken, planCopy ? { ...ev, text: planBody2 } : ev, { timeoutMs: opts.timeoutMs ?? LIGHT_POST_TIMEOUT_MS, readOk: true, ...opts.fetch ? { fetch: opts.fetch } : {} });
     const body = await res.json();
     const latest = readState(path);
     if (!latest?.light) return { posted, left: 0, stopped: true };
@@ -713,6 +720,13 @@ async function flushLight(path, opts) {
     break;
   }
   return { posted, left: readState(path)?.light?.spool.length ?? 0, stopped: false };
+}
+async function flushLightAndPlan(path, opts) {
+  const queuedBefore = syncPlanDoc(path, { status: "draft", now: opts.now, onlyFirst: true });
+  const first = await flushLight(path, opts);
+  if (first.stopped || queuedBefore || !syncPlanDoc(path, { status: "draft", now: opts.now, onlyFirst: true })) return first;
+  const second = await flushLight(path, opts);
+  return { posted: first.posted + second.posted, left: second.left, stopped: second.stopped };
 }
 function changeLight(path, change) {
   const s = readState(path);
@@ -814,7 +828,7 @@ async function run({ stdin, env, now, send, fetch }) {
       const resumed = prompt ? takeResumed(path, env) : null;
       changeLight(path, (s) => prompt ? applyLightPrompt(s, input.prompt, now) : applyLightCounts(s, now));
       syncPlanDoc(path, { status: "draft", now });
-      const light = readState(path)?.light?.spool.length ? await flushLight(path, { env, now, ...fetch ? { fetch } : {} }) : void 0;
+      const light = readState(path)?.light?.spool.length ? await flushLightAndPlan(path, { env, now, ...fetch ? { fetch } : {} }) : void 0;
       const earlier = prompt ? takeNotice(path) : null;
       const text = prompt ? turnText(ownWords(input.prompt, { pasted: true })) : finalReply(input);
       const forgeLink = readState(path)?.forge?.route !== "share";
@@ -827,7 +841,7 @@ async function run({ stdin, env, now, send, fetch }) {
       changeLight(path, (st) => applyLightEnd(st, input.reason, now));
       const light = readState(path)?.light?.spool.length ? await flushLight(path, { env, now, timeoutMs: LIGHT_END_POST_TIMEOUT_MS, max: 2, ...fetch ? { fetch } : {} }) : void 0;
       const s = readState(path);
-      if (s && (s.light || s.sessionId && s.watchToken) && !sessionEndIsFinal(input.reason)) {
+      if (s && (s.light || s.sessionId && s.watchToken || s.plan) && !sessionEndIsFinal(input.reason)) {
         writeState(path, { ...s, endedAt: new Date(now).toISOString() });
         return { event, wrote: true, heartbeat: "none", removed: false, ...light ? { light } : {} };
       }
