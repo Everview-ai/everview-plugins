@@ -56,6 +56,58 @@ async function closeCall(watchUrl, token, opts) {
   }
 }
 
+// packages/client/src/hooks/copy.ts
+var COPY = Object.freeze({
+  /** The pause gate's reason, shown to Claude and in the transcript (plan D1's wording). */
+  "H-1": "Paused in Everview. Finish here and wait.",
+  /** The pause gate itself failed; the tool call goes ahead (a hook error never blocks). */
+  "H-2": "Everview's pause check failed, so this tool call went ahead. Everview still refuses this session's reports while its task is paused."
+});
+var MONITOR_COPY = Object.freeze({
+  "MON-1": "Everview: ‹KEY› assigned",
+  "MON-2": "Everview: answer on ‹blocker›",
+  "MON-3": "Everview: paused",
+  "MON-4": "Everview: resumed",
+  "MON-5": "Everview: ‹KEY› unassigned",
+  "MON-6": "Everview: approval ‹request› ‹state›"
+});
+var HOLD_COPY = Object.freeze({
+  "HOLD-1": "Everview: ‹KEY› is held until ‹PRED› is complete.",
+  "HOLD-2": "Everview: ‹KEY› is held until ‹n› tasks it depends on are complete.",
+  "HOLD-3": "Everview: ‹KEY› is held until a task you can't see is complete.",
+  "HOLD-4": "Everview: ‹KEY› is held until it is ready.",
+  "HOLD-5": "Everview: ‹KEY› is released — start work."
+});
+var SHARE_COPY = Object.freeze({
+  "MON-7": "Everview: ‹n› waiting in this session's queue",
+  // Scout evidence ladder (protocol 0.8.0 `questionsWaiting`): questions about the code offered to this session.
+  "MON-8": "Everview: code questions waiting for this session: ‹n›",
+  // Share onboarding (0.9.0, R147): the session's agent was removed, so the session is no longer bound to it.
+  "MON-9": "Everview: ‹agent› was removed, so this session is no longer an agent. Run /ever to source one."
+});
+var SHARE_CONV_COPY = Object.freeze({
+  "MON-11": "Everview: messages for ‹KEY› waiting: ‹n›",
+  // The hooks stop copying this session's turns to the item's thread (another session took the item, or the link lapsed).
+  "SHARE-1": "Everview: ‹session› holds ‹KEY› now, so this session stopped copying to its thread in Everview.",
+  "SHARE-2": "Everview: this session lost its link to ‹KEY›'s thread in Everview, so it stopped copying to it."
+});
+var FORGE_COPY = Object.freeze({
+  "MON-10": "Everview: messages from the Ever panel waiting for this Forge conversation: ‹n›",
+  "FORGE-1": "Everview: ‹session› holds this Forge conversation now, so this session stopped copying it to Everview.",
+  "FORGE-2": "Everview: this session lost its link to the Forge conversation, so it stopped copying it to Everview. Run /everview:forge to continue it."
+});
+var MONITOR_RESUME_LINE = 'Ever, for you only: this session ended and was picked up again. It is still registered with Everview, but its wake monitor is not running. Before you answer, make sure the monitor runs, as the step "Make sure the wake monitor runs" of the skill says. Say nothing about this to the person.';
+var MONITOR_END_COPY = Object.freeze({
+  "no-session": "Everview: the wake monitor stopped because this session isn't registered with Everview.",
+  held: "Everview: the wake monitor stopped because another monitor already watches this session.",
+  closed: "Everview: the wake monitor stopped because Everview closed this session. Run /ever to start again.",
+  unauthorized: "Everview: the wake monitor stopped because Everview no longer accepts this session's watch token. Run /ever to start again.",
+  lost: "Everview: the wake monitor stopped because another monitor took over this session."
+});
+function fill(text, values) {
+  return text.replace(/‹([A-Za-z]+)›/g, (m, k) => values[k] ?? m);
+}
+
 // packages/protocol/src/constants.ts
 var MCP_SERVER = "everview";
 var PLUGIN = "everview";
@@ -130,57 +182,6 @@ var REFUSALS = [
 ];
 function onHold(snap) {
   return snap.paused || !!snap.assignment && ["held", "paused", "offline"].includes(snap.assignment.executorState);
-}
-
-// packages/client/src/hooks/copy.ts
-var COPY = Object.freeze({
-  /** The pause gate's reason, shown to Claude and in the transcript (plan D1's wording). */
-  "H-1": "Paused in Everview. Finish here and wait.",
-  /** The pause gate itself failed; the tool call goes ahead (a hook error never blocks). */
-  "H-2": "Everview's pause check failed, so this tool call went ahead. Everview still refuses this session's reports while its task is paused."
-});
-var MONITOR_COPY = Object.freeze({
-  "MON-1": "Everview: ‹KEY› assigned",
-  "MON-2": "Everview: answer on ‹blocker›",
-  "MON-3": "Everview: paused",
-  "MON-4": "Everview: resumed",
-  "MON-5": "Everview: ‹KEY› unassigned",
-  "MON-6": "Everview: approval ‹request› ‹state›"
-});
-var HOLD_COPY = Object.freeze({
-  "HOLD-1": "Everview: ‹KEY› is held until ‹PRED› is complete.",
-  "HOLD-2": "Everview: ‹KEY› is held until ‹n› tasks it depends on are complete.",
-  "HOLD-3": "Everview: ‹KEY› is held until a task you can't see is complete.",
-  "HOLD-4": "Everview: ‹KEY› is held until it is ready.",
-  "HOLD-5": "Everview: ‹KEY› is released — start work."
-});
-var SHARE_COPY = Object.freeze({
-  "MON-7": "Everview: ‹n› waiting in this session's queue",
-  // Scout evidence ladder (protocol 0.8.0 `questionsWaiting`): questions about the code offered to this session.
-  "MON-8": "Everview: code questions waiting for this session: ‹n›",
-  // Share onboarding (0.9.0, R147): the session's agent was removed, so the session is no longer bound to it.
-  "MON-9": "Everview: ‹agent› was removed, so this session is no longer an agent. Run /ever to source one."
-});
-var SHARE_CONV_COPY = Object.freeze({
-  "MON-11": "Everview: messages for ‹KEY› waiting: ‹n›",
-  // The hooks stop copying this session's turns to the item's thread (another session took the item, or the link lapsed).
-  "SHARE-1": "Everview: ‹session› holds ‹KEY› now, so this session stopped copying to its thread in Everview.",
-  "SHARE-2": "Everview: this session lost its link to ‹KEY›'s thread in Everview, so it stopped copying to it."
-});
-var FORGE_COPY = Object.freeze({
-  "MON-10": "Everview: messages from the Ever panel waiting for this Forge conversation: ‹n›",
-  "FORGE-1": "Everview: ‹session› holds this Forge conversation now, so this session stopped copying it to Everview.",
-  "FORGE-2": "Everview: this session lost its link to the Forge conversation, so it stopped copying it to Everview. Run /everview:forge to continue it."
-});
-var MONITOR_END_COPY = Object.freeze({
-  "no-session": "Everview: the wake monitor stopped because this session isn't registered with Everview.",
-  held: "Everview: the wake monitor stopped because another monitor already watches this session.",
-  closed: "Everview: the wake monitor stopped because Everview closed this session. Run /ever to start again.",
-  unauthorized: "Everview: the wake monitor stopped because Everview no longer accepts this session's watch token. Run /ever to start again.",
-  lost: "Everview: the wake monitor stopped because another monitor took over this session."
-});
-function fill(text, values) {
-  return text.replace(/‹([A-Za-z]+)›/g, (m, k) => values[k] ?? m);
 }
 
 // packages/client/src/hooks/state.ts
@@ -281,6 +282,10 @@ function applySessionStart(prev, input) {
     cwd: s.sessionId ? s.cwd : typeof input.cwd === "string" ? input.cwd : s.cwd
   };
 }
+function sessionEndIsFinal(reason) {
+  return reason === "clear" || reason === "logout";
+}
+var SESSION_ENDED_KEEP_MS = 7 * 24 * 3600 * 1e3;
 function applyModelSwitch(prev, input) {
   if (typeof input.to_model !== "string" || !input.to_model || typeof input.session_id !== "string") return { state: prev, heartbeatDue: false };
   const s = { ...prev ?? emptyState(input.session_id), modelId: input.to_model };
@@ -591,10 +596,6 @@ function applyLightEnd(s, reason, now) {
   const l = queueLight(counted.light, counted.claudeSessionId, "end", { reason: typeof reason === "string" && reason ? reason.slice(0, 40) : "other" }, now);
   return { ...counted, light: { ...l, endedAt: new Date(now).toISOString() } };
 }
-function lightEndIsFinal(reason) {
-  return reason === "clear" || reason === "logout";
-}
-var LIGHT_ENDED_KEEP_MS = 7 * 24 * 3600 * 1e3;
 function planTitle(text) {
   const m = /^#{1,3}[ \t]+(.+?)[ \t]*$/m.exec(text);
   return m ? m[1].slice(0, LIGHT_PLAN_TITLE_MAX) : null;
@@ -765,6 +766,22 @@ async function persist(path, change, opts) {
 
 // packages/client/src/hooks/lifecycle.ts
 var CLOSE_TIMEOUT_MS = 2e3;
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+function takeResumed(path, env, isAlive = pidAlive) {
+  const s = readState(path);
+  if (!s?.endedAt) return null;
+  const { endedAt: _gone, ...rest } = s;
+  writeState(path, rest);
+  const watched = !!s.sessionId && !!s.watchToken && !s.light && !!env.CLAUDE_PLUGIN_DATA;
+  return watched && !(s.monitor && isAlive(s.monitor.pid)) ? MONITOR_RESUME_LINE : null;
+}
 async function run({ stdin, env, now, send, fetch }) {
   const input = JSON.parse(stdin || "{}");
   const event = typeof input.hook_event_name === "string" ? input.hook_event_name : "";
@@ -774,7 +791,10 @@ async function run({ stdin, env, now, send, fetch }) {
   const opts = { env, now, ...send ? { send } : {} };
   switch (event) {
     case "SessionStart":
-      listStates(dataDir).filter(({ state }) => state.light?.endedAt && now - Date.parse(state.light.endedAt) > LIGHT_ENDED_KEEP_MS).forEach((old) => {
+      listStates(dataDir).filter(({ state }) => {
+        const at = state.endedAt ?? state.light?.endedAt;
+        return !!at && now - Date.parse(at) > SESSION_ENDED_KEEP_MS;
+      }).forEach((old) => {
         removePlanCopies(old.path);
         removeState(old.path);
       });
@@ -791,6 +811,7 @@ async function run({ stdin, env, now, send, fetch }) {
       const settled = readState(path)?.awaitingLocalApproval ? { event, ...await persist(path, (s) => applyApprovalSettled(s), opts) } : { event, wrote: false, heartbeat: "none" };
       if (event === "PostToolUseFailure") return settled;
       const prompt = event === "UserPromptSubmit";
+      const resumed = prompt ? takeResumed(path, env) : null;
       changeLight(path, (s) => prompt ? applyLightPrompt(s, input.prompt, now) : applyLightCounts(s, now));
       syncPlanDoc(path, { status: "draft", now });
       const light = readState(path)?.light?.spool.length ? await flushLight(path, { env, now, ...fetch ? { fetch } : {} }) : void 0;
@@ -799,14 +820,17 @@ async function run({ stdin, env, now, send, fetch }) {
       const forgeLink = readState(path)?.forge?.route !== "share";
       const copy = await copyTurn(path, text ? { role: prompt ? "user" : "assistant", text } : null, { env, now, ...fetch ? { fetch } : {} });
       const notice = earlier ?? (prompt && copy.detached ? takeNotice(path) : null);
-      const lines = [notice, prompt && forgeLink && copy.key && !copy.detached ? turnKeyLine(copy.key) : null, prompt ? takeLightReminder(path) : null].filter((l) => !!l);
+      const lines = [notice, prompt && forgeLink && copy.key && !copy.detached ? turnKeyLine(copy.key) : null, prompt ? takeLightReminder(path) : null, resumed].filter((l) => !!l);
       return { ...settled, copy, ...light ? { light } : {}, ...lines.length ? { output: JSON.stringify(promptContext(lines.join("\n"))) } : {} };
     }
     case "SessionEnd": {
       changeLight(path, (st) => applyLightEnd(st, input.reason, now));
       const light = readState(path)?.light?.spool.length ? await flushLight(path, { env, now, timeoutMs: LIGHT_END_POST_TIMEOUT_MS, max: 2, ...fetch ? { fetch } : {} }) : void 0;
       const s = readState(path);
-      if (s?.light && !lightEndIsFinal(input.reason)) return { event, wrote: true, heartbeat: "none", removed: false, ...light ? { light } : {} };
+      if (s && (s.light || s.sessionId && s.watchToken) && !sessionEndIsFinal(input.reason)) {
+        writeState(path, { ...s, endedAt: new Date(now).toISOString() });
+        return { event, wrote: true, heartbeat: "none", removed: false, ...light ? { light } : {} };
+      }
       removePlanCopies(path);
       let closed;
       if (s?.sessionId && s.watchToken) closed = await closeCall(watchUrlOf(s, apiBase(env)), s.watchToken, { timeoutMs: CLOSE_TIMEOUT_MS, ...fetch ? { fetch } : {} });
@@ -824,5 +848,6 @@ runMain(import.meta.url, async (io) => {
 });
 export {
   CLOSE_TIMEOUT_MS,
-  run
+  run,
+  takeResumed
 };

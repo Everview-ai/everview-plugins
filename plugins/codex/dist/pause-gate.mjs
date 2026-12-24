@@ -164,6 +164,7 @@ function preToolUseOutput(d) {
   if (d.decision !== "deny") return null;
   return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: d.reason } };
 }
+var SESSION_ENDED_KEEP_MS = 7 * 24 * 3600 * 1e3;
 
 // packages/client/src/hooks/light.ts
 import { createHash } from "node:crypto";
@@ -192,7 +193,6 @@ function applyLightPlanShown(s, input, now) {
   l = queueLight({ ...l, plan: { sha: planSha, at: new Date(now).toISOString() } }, s.claudeSessionId, "plan_proposed", { planSha, chars: plan.length, steps: planSteps(plan) }, now);
   return { ...s, light: l };
 }
-var LIGHT_ENDED_KEEP_MS = 7 * 24 * 3600 * 1e3;
 function changeLight(path, change) {
   const s = readState(path);
   if (!s?.light) return false;

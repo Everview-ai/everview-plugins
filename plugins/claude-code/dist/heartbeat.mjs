@@ -330,6 +330,7 @@ function applySnapshot(s, snap, at) {
   if (snap.stateVersion < s.stateVersion) return s;
   return { ...withPaused(s, onHold(snap), at), stateVersion: snap.stateVersion, taskKey: snap.assignment?.taskKey ?? null };
 }
+var SESSION_ENDED_KEEP_MS = 7 * 24 * 3600 * 1e3;
 function apiBase(env) {
   const v = env.EVERVIEW_API_URL;
   return v && /^(https:\/\/[^\s/]+|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?)(\/|$)/.test(v) ? v.replace(/\/+$/, "") : DEFAULT_API_URL;
@@ -647,7 +648,6 @@ function applyLightToolResult(s, input, now) {
   }
   return { ...s, light: l };
 }
-var LIGHT_ENDED_KEEP_MS = 7 * 24 * 3600 * 1e3;
 function lightUrgent(s) {
   return !!s?.light?.spool.some((e) => e.kind === "offer_answer" || e.kind === "named_key" || e.kind === "plan_document" && e.status === "approved");
 }

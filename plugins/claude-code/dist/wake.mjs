@@ -245,6 +245,7 @@ function applySnapshot(s, snap, at) {
   if (snap.stateVersion < s.stateVersion) return s;
   return { ...withPaused(s, onHold(snap), at), stateVersion: snap.stateVersion, taskKey: snap.assignment?.taskKey ?? null };
 }
+var SESSION_ENDED_KEEP_MS = 7 * 24 * 3600 * 1e3;
 function apiBase(env) {
   const v = env.EVERVIEW_API_URL;
   return v && /^(https:\/\/[^\s/]+|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?)(\/|$)/.test(v) ? v.replace(/\/+$/, "") : DEFAULT_API_URL;
@@ -352,7 +353,7 @@ function realDir(p) {
 }
 function claimable(files, cwd, isAlive = alive) {
   const here = realDir(cwd);
-  const free = files.filter(({ state }) => state.sessionId && state.watchToken && state.cwd && realDir(state.cwd) === here && !(state.monitor && isAlive(state.monitor.pid)));
+  const free = files.filter(({ state }) => state.sessionId && state.watchToken && state.cwd && realDir(state.cwd) === here && !state.endedAt && !state.light?.endedAt && !(state.monitor && isAlive(state.monitor.pid)));
   free.sort((a, b) => (b.state.lastActivityAt ?? "").localeCompare(a.state.lastActivityAt ?? ""));
   return free[0] ?? null;
 }
