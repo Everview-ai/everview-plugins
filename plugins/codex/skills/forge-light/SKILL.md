@@ -30,19 +30,20 @@ Your tools are the `everview` MCP server's tools.
 
 ## 1. Start
 
-1. Call `everview_agent_start` with `mode: manual`, and `effort` when you know your reasoning effort (`low`, `medium`,
-   `high`, `xhigh` or `max`).
-   - **Refused `session_required`:** Forge-light is on. Call `everview_agent_session_register` with `mode: manual`,
-     `clientKind`: `codex`, `clientSessionKey`: `codex:` followed by the first 32 characters of the output of
-     `printf '%s' "$PWD" | shasum -a 256`, `repoRemote` (the output of
-     `git remote get-url origin`, with any user name or token removed), `branch` (the current branch) and `modelId`
-     (your exact model id). Then call `everview_agent_start` again with `mode: manual` and the `sessionId` it answered.
-   - **It answered a handle at once:** Everview isn't tracking quietly for this organization yet. Skip steps 2 to 4:
+1. Call `everview_agent_start` once: it registers this session and starts Forge-light in one call. Pass `mode: manual`,
+   `effort` when you know your reasoning effort (`low`, `medium`, `high`, `xhigh` or `max`), and `session`:
+   `clientKind`: `codex`, `clientSessionKey`: `codex:` followed by the first 32 characters of the output of
+   `printf '%s' "$PWD" | shasum -a 256` (the only command to run first), `modelId` (your exact model id), `name` (the
+   working folder's name) and, only when this conversation already shows it, `branch`.
+   - **Refused `session_required`** (an older Everview): call `everview_agent_session_register` with `mode: manual` and
+     the same `clientKind`, `clientSessionKey`, `modelId` and `branch`, then `everview_agent_start` again with
+     `mode: manual` and the `sessionId` it answered.
+   - **It answered a handle and no `light`:** Everview isn't tracking quietly for this organization yet. Skip steps 2 to 4:
      Everview's tools are on hand when the person asks (step 5). Say nothing about it unless they ask.
    - **Refused `feature_disabled`, or no `everview_agent_start` tool:** tell the user "Forge-light isn't on for your Everview organization yet." and stop.
 2. Keep the `handle` it answers and pass it on every call. Follow the answer's `instructions.text` for the whole
    session; the answer's `tools` are the only Everview tools this mode may call.
-3. With `light` in the answer, whatever `light.capture` is, your whole reply is this one line: "Ever: Forge-light is activated."
+3. With `light` in the answer, whatever `light.capture` is, your whole reply is this one line: "Registered this session with Everview and started Forge-light."
    Write nothing before it and nothing after it: no word on the setup or on being ready, no question and no offer. A
    reminder to say what you are doing is answered by that same line alone. Then wait for the person.
 4. **The person named an item** (a key such as `CT-1412` in their words, now or later): call

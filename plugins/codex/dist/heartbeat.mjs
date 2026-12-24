@@ -236,6 +236,7 @@ var TOOL = Object.freeze({
   wait: claudeCodeToolName("everview_agent_assignment_wait"),
   progress: claudeCodeToolName("everview_agent_progress_report")
 });
+var START_TOOL = /^mcp__(?:plugin_everview_everview|everview)__everview_agent_start$/;
 var DEFAULT_API_URL = "https://api.everview.ai";
 function parseObject(text) {
   try {
@@ -284,8 +285,10 @@ function applyPostToolUse(prev, input, now) {
   const at = new Date(now).toISOString();
   const failed = isErrorResult(input.tool_response);
   let s = prev ? { ...prev } : null;
-  if (tool === TOOL.register && !failed) {
-    const out = toolResultJson(input.tool_response);
+  const start = START_TOOL.test(tool);
+  if ((tool === TOOL.register || start) && !failed) {
+    const answer = toolResultJson(input.tool_response);
+    const out = start ? answer?.session : answer;
     if (out && typeof out.sessionId === "string" && typeof out.watchToken === "string" && typeof input.session_id === "string") {
       s = {
         ...s ?? emptyState(input.session_id),

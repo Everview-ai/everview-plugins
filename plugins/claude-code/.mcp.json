@@ -7,16 +7,6 @@
         "clientId": "everview-claude-code",
         "scopes": "agent:session forge:write"
       }
-    },
-    "everview-forge": {
-      "type": "stdio",
-      "command": "node",
-      "args": [
-        "${CLAUDE_PLUGIN_ROOT}/dist/forge-bridge.mjs"
-      ],
-      "env": {
-        "EVERVIEW_MCP_URL": "${EVERVIEW_MCP_URL:-https://api.everview.ai/mcp/agent}"
-      }
     }
   }
 }

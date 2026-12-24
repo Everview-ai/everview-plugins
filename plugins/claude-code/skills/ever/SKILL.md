@@ -17,7 +17,7 @@ words, the options in this order (each option's label, then its one-line descrip
 - header: Mode
 - options:
   - Remote agent: use this session as a remote agent: Everview assigns work items to it, and it delivers them.
-  - Forge: plan new work into Everview; you confirm the plan there.
+  - Forge: plan new work into Everview; nothing is created until you say so.
   - Forge-light: work as usual with Everview's tools on hand; Ever asks once to track the work as a task, then keeps it up to date.
 
 Never ask the user to type a mode. If they answer in their own words, match them to a mode, or ask with

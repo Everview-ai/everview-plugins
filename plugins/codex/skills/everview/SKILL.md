@@ -14,7 +14,7 @@ is their answer):
 
 Ever: how should this session work?
 1. Remote agent: use this session as a remote agent: Everview assigns work items to it, and it delivers them.
-2. Forge: plan new work into Everview; you confirm the plan there.
+2. Forge: plan new work into Everview; nothing is created until you say so.
 3. Forge-light: work as usual with Everview's tools on hand; Ever asks once to track the work as a task, then keeps it up to date.
 
 ## 2. Start the mode

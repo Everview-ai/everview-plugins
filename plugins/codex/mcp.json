@@ -22,13 +22,6 @@
           }
         }
       }
-    },
-    "everview-forge": {
-      "type": "stdio",
-      "command": "node",
-      "args": [
-        "${PLUGIN_ROOT}/dist/forge-bridge.mjs"
-      ]
     }
   }
 }
