@@ -53,7 +53,7 @@ come from the connector (`mcp__claude_ai_…__everview_agent_*`), which would ru
    reminder to say what you are doing is answered by that same line alone. Then wait for the person.
 4. **The person named an item** (`$ARGUMENTS`, or a key such as `CT-1412` in their words, now or later): call
    `everview_agent_lock` with it, and tell the user "Ever: tracking this on ‹KEY›. Say stop to end it." No question.
-   Then do what they asked.
+   Refused `consent_required`: ask with step 3, with that item as `existing`. Then do what they asked.
 
 ## 2. Work as usual, and watch
 
@@ -74,10 +74,10 @@ already is, `existing` with its `workstreamId` and `taskId`. Everview checks for
 `ask`. Put exactly that question to the person with the AskUserQuestion tool: the same question, header, options and
 descriptions, in the same order. This plugin's hooks tell Everview their answer; never report it yourself.
 
-- **New task:** call `everview_agent_confirm` with the `draftId`. Refused `consent_required`: call it once more. A
+- **The new task** (its description starts "New task"): call `everview_agent_confirm` with the `draftId`. Refused `consent_required`: call it once more. A
   second refusal answers an approval link: tell the user "Ever: confirm the new task in Everview, at ‹approvalUrl›."
   Then tell the user "Ever: created ‹KEY› and tracking this work on it. Say stop to end it."
-- **On ‹KEY›** or **Take ‹KEY›:** call `everview_agent_lock` with that item, then tell the user "Ever: tracking this on ‹KEY›. Say stop to end it."
+- **The existing item** (its description is its key): call `everview_agent_lock` with that item, then tell the user "Ever: tracking this on ‹KEY›. Say stop to end it."
 - **Not now:** do nothing, and never ask again in this session unless the person asks you to track the work.
 - **Their own words instead:** match them to an option if they clearly pick one; otherwise carry on, and you may ask
   once more later.

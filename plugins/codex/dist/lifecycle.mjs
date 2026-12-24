@@ -73,7 +73,7 @@ var PLAN_TOOLS = [
 var LIGHT_PROMPT_MAX = 8e3;
 var LIGHT_REJECTION_MAX = 4e3;
 var LIGHT_NAMED_MAX = 20;
-var WORK_ITEM_KEY = /\b[A-Z][A-Z0-9]{1,9}-\d{1,7}\b/g;
+var WORK_ITEM_KEY = /\b[A-Z][A-Z0-9]{1,9}-\d{1,7}\b/gi;
 var FORGE_CONVERSATION_DOORS = [
   "everview_forge_start",
   "everview_forge_conversations",
@@ -465,6 +465,18 @@ function promptContext(line) {
   return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: line } };
 }
 
+// packages/client/src/hooks/words.ts
+var CLIENT_BLOCK = /<(browser_instruction|system-reminder|ide_[a-z_]+|local-command-[a-z]+|command-name|command-message)\b[^>]*>[\s\S]*?<\/\1\s*>/g;
+var COMMAND_ARGS = /<\/?command-args>/g;
+var PASTED = /<(pasted_content)\b[^>]*>[\s\S]*?<\/\1\s*>/g;
+var NOT_TYPED = /^(?:Another Claude session sent a message:\s*)?<(?:cross-session-message|agent-message|teammate-message|task-notification)\b|^\[SYSTEM NOTIFICATION - NOT USER INPUT\]/;
+function ownWords(prompt, opts = {}) {
+  if (typeof prompt !== "string") return "";
+  const typed = prompt.replace(CLIENT_BLOCK, "").replace(COMMAND_ARGS, "").trim();
+  if (NOT_TYPED.test(typed)) return "";
+  return opts.pasted ? typed : typed.replace(PASTED, "").trim();
+}
+
 // packages/client/src/hooks/light.ts
 var LIGHT_POST_TIMEOUT_MS = 3e3;
 var LIGHT_END_POST_TIMEOUT_MS = 800;
@@ -476,8 +488,12 @@ function queueLight(light, claudeSessionId, kind, fields, now) {
   return { ...light, seq: light.seq + 1, spool: [...light.spool, ev].slice(-LIGHT_SPOOL_MAX) };
 }
 var capturesText = (l) => l.capture === "full" && l.state !== "declined";
+var NOT_A_KEY = /^(?:utf|sha|iso|rfc|md|es|http|gpt|claude|opus|sonnet|haiku|node|python|step|phase|part|page|line|day|week|top|pr)-/i;
 function keysIn(prompt) {
-  return [...new Set(prompt.match(new RegExp(WORK_ITEM_KEY.source, "g")) ?? [])];
+  const found = prompt.match(WORK_ITEM_KEY) ?? [];
+  const capitals = found.filter((k) => k === k.toUpperCase());
+  const others = found.filter((k) => k !== k.toUpperCase() && !NOT_A_KEY.test(k)).map((k) => k.toUpperCase());
+  return [.../* @__PURE__ */ new Set([...capitals, ...others])];
 }
 function numberedChoice(offer, prompt) {
   if (!offer.numbered) return null;
@@ -486,8 +502,10 @@ function numberedChoice(offer, prompt) {
   if (n) return offer.options[Number(n[1]) - 1] ?? null;
   return offer.options.find((o) => o.label.toLowerCase() === t.toLowerCase()) ?? null;
 }
-function applyLightPrompt(s, prompt, now) {
-  if (!s?.light || typeof prompt !== "string" || !prompt.trim()) return s;
+function applyLightPrompt(s, submitted, now) {
+  if (!s?.light) return s;
+  const prompt = ownWords(submitted);
+  if (!prompt && !ownWords(submitted, { pasted: true })) return s;
   let l = s.light;
   const at = new Date(now).toISOString();
   l = { ...l, counts: { ...l.counts, turns: l.counts.turns + 1, dirty: true }, ...l.firstPromptAt ? {} : { firstPromptAt: at } };
@@ -642,7 +660,7 @@ async function run({ stdin, env, now, send, fetch }) {
       changeLight(path, (s) => prompt ? applyLightPrompt(s, input.prompt, now) : applyLightCounts(s, now));
       const light = readState(path)?.light?.spool.length ? await flushLight(path, { env, now, ...fetch ? { fetch } : {} }) : void 0;
       const earlier = prompt ? takeNotice(path) : null;
-      const text = prompt ? turnText(input.prompt) : finalReply(input);
+      const text = prompt ? turnText(ownWords(input.prompt, { pasted: true })) : finalReply(input);
       const forgeLink = readState(path)?.forge?.route !== "share";
       const copy = await copyTurn(path, text ? { role: prompt ? "user" : "assistant", text } : null, { env, now, ...fetch ? { fetch } : {} });
       const notice = earlier ?? (prompt && copy.detached ? takeNotice(path) : null);
