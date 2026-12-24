@@ -631,9 +631,9 @@ function applyLightToolResult(s, input, now) {
   if (planFile && !isError(input.tool_response)) l = { ...l, planDoc: { ...l.planDoc, path: planFile } };
   if (bare) l = { ...l, counts: { ...l.counts, reads: { ...l.counts.reads, [bare]: (l.counts.reads[bare] ?? 0) + 1 }, dirty: true } };
   else if (CODE_READ_TOOLS.has(name)) l = { ...l, counts: { ...l.counts, codeReads: l.counts.codeReads + 1, dirty: true } };
-  if (bare === "everview_agent_propose" && !isError(input.tool_response)) {
+  if ((bare === "everview_agent_propose" || bare === "everview_agent_confirm") && !isError(input.tool_response)) {
     const offer = offerOf(toolResultJson(input.tool_response), CODEX_TOOL.test(name));
-    if (offer) l = { ...l, offer, state: "offered" };
+    if (offer) l = { ...l, offer, ...l.state === "tracking" ? {} : { state: "offered" } };
   }
   if (name === "AskUserQuestion") l = applyAsked(s, l, input, now);
   if (name === "ExitPlanMode" && !isError(input.tool_response)) {

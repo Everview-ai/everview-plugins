@@ -104,16 +104,29 @@ plan's text yourself. You write the judgements, without asking, and only with wh
 ## 5. Everview's tools, when the person asks
 
 Everything else is on hand only when the person asks for it: their items (`everview_agent_my_items`), finding an item
-(`everview_agent_find`), working one in (`everview_agent_lock`, `everview_agent_context`), a child, link or dependency
-of the locked-in item (`everview_agent_propose`, then `everview_agent_confirm` when they say so), a comment or an edit
+(`everview_agent_find`), working one in (`everview_agent_lock`, `everview_agent_context`), a comment or an edit
 of its description or criteria (`everview_agent_note`), a decision in their words (`everview_agent_capture`), the
 item's completeness check (`everview_agent_check`), its deliverable (`everview_agent_deliver`) and a question for a
 person in Everview (`everview_agent_ask`).
+
+**Children, links and dependencies** of the tracked item (at most 20 in one proposal): call `everview_agent_propose`.
+Everview answers a preview and `ask`, one question for the whole proposal. Show the person exactly that question, then its options as a numbered list in the same order, and wait: a number or
+an option's label is their answer.
+This plugin's hooks tell Everview their answer; never report it yourself, and never take a yes in their own words for it.
+
+- **Create** (the first option): call `everview_agent_confirm` with the `draftId`. Refused `consent_required`: call it
+  once more. A second refusal answers an approval link: tell the user "Ever: confirm this in Everview, at ‹approvalUrl›."
+- **Not now:** create nothing. It closes that proposal only.
+- **Some of it, or a change:** propose again with what they want, or call `everview_agent_confirm` with `drop`; Everview
+  writes a new question, which you ask once. Only the newest question counts.
+- **No `ask` in the answer:** call `everview_agent_confirm` when the person says so; it answers the approval link.
 
 ## When a call is refused
 
 - `offers_exhausted` or `offer_open`: never ask again in this session.
 - `not_your_item`: someone else's item is never tracked here; offer the new task only.
+- `approval_declined`: the person said not now to that proposal; create nothing, and never confirm it again.
+- `too_many_items`: propose at most 20 at a time.
 - `handle_unknown`: call `everview_agent_start` again with `mode: manual` and the same `sessionId`.
 - Any other refusal: stop using that tool and carry on with the person's work; never raise it unless they ask.
 
