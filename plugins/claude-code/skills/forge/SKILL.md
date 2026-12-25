@@ -43,7 +43,7 @@ offers no `everview_forge_start`, Forge from a session is not on for the organiz
 **The workstream.** `workstreamId` is a UUID. A project id (`provider|org|project`, from `everview_project_list`)
 is not one: never pass it or any part of it as `workstreamId`. To find it, call `everview_semantic_search` with
 `collection: 'work_items'`, `hydrate: true` and `literals`: `[‹KEY›]` when the user named a work item key, else two
-to four distinctive words from their request (`query` works only inside a plan run, and this lookup comes before one).
+to four distinctive words from their request (`query` works only inside a Forge run, and this lookup comes before one).
 Each hit carries its `workstreamId`. When the hits span more than one workstream, ask the user which one; when there
 are none, ask the user for a work item key in the workstream.
 
@@ -81,8 +81,9 @@ from the conversation, so don't look it up. When the user chose to continue with
 recent turns: read them, and carry on from where it stopped).
 
 - Keep `conversationId`, `epoch` and `runId`. Pass `epoch` to `everview_forge_ask`, and `conversationId` with `epoch`
-  to `everview_forge_answer`. Call every tool of this run on the `everview` server, and pass `runId` as `planRunId` on
-  every one, the reads and the run's doors: Everview binds each call to the run by it.
+  to `everview_forge_answer`. Call every tool of this run on the `everview` server, and pass `runId` as `forgeRunId` on
+  every one, the reads and the run's doors: Everview binds each call to the run by it. A tool that lists `planRunId`
+  instead takes the same value there.
 - `notice` in the answer: show it to the user once, as it is.
 - Tell the user: "Ever: this conversation is also in Everview, at ‹conversationUrl›. What you write here and in the Ever
   panel goes to the same conversation."
@@ -102,7 +103,7 @@ recent turns: read them, and carry on from where it stopped).
   yet." and do not call `everview_forge_proceed` again for this summary.
 - **`409 detached`** from any Forge call: another session holds the conversation now (`attachedTo`). Tell the user "Ever:
   ‹attachedTo› holds this Forge conversation now, so this session stopped." and stop.
-- **`everview_forge_start` refused:** `feature_disabled` or `plan_mode_off` means Forge from a session is not on for the
+- **`everview_forge_start` refused:** `feature_disabled`, `forge_off` or `plan_mode_off` means Forge from a session is not on for the
   organization. `lane_off` means the organization's planning lane is off; an admin can turn it on in Everview's usage
   settings. `planner_unavailable` means Everview could not load the planner's instructions; the user can try again in a
   few minutes. Tell the user which, and stop.
