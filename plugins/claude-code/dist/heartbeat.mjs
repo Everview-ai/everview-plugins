@@ -532,7 +532,7 @@ function blockFields(block) {
   };
 }
 var bumpSignal = (l) => ({ ...l, notes: { turns: l.notes?.turns ?? 0, signals: (l.notes?.signals ?? 0) + 1, remindedAt: l.notes?.remindedAt ?? null } });
-function lightOf(block, prev) {
+function lightOf(block, prev, now) {
   const capture = block.capture === "off" ? "off" : "full";
   return {
     capture,
@@ -545,7 +545,9 @@ function lightOf(block, prev) {
     firstPromptAt: prev?.firstPromptAt ?? null,
     named: prev?.named ?? [],
     counts: prev?.counts ?? { reads: {}, codeReads: 0, turns: 0, sentAt: null, dirty: false },
-    seq: prev?.seq ?? 0,
+    // A state begun again in the same conversation (its file was lost) never repeats a number: Everview keeps the keys
+    // it has seen for the session, and would answer the person's yes as a duplicate.
+    seq: prev?.seq ?? now,
     spool: prev?.spool ?? [],
     retryAt: prev?.retryAt ?? null
   };
@@ -617,7 +619,7 @@ function applyLightToolResult(s, input, now) {
   if (bare === "everview_agent_start" && !isError(input.tool_response)) {
     const out = toolResultJson(input.tool_response);
     const block = out && typeof out.light === "object" && out.light ? out.light : null;
-    if (block) return { ...s, light: lightOf(block, s.light) };
+    if (block) return { ...s, light: lightOf(block, s.light, now) };
     return s;
   }
   if (!s.light) return s;
