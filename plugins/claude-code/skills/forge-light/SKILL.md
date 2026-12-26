@@ -1,6 +1,6 @@
 ---
 name: forge-light
-description: "Forge-light: work as usual with Everview's tools on hand; Ever asks once to track the work as a task, then keeps it up to date. Use when the user wants Ever beside their own work: to track what they are doing as an Everview work item without being steered, or to work one of their own items with Everview's tools."
+description: "Forge-light: work as usual with Everview's tools on hand; Ever asks once to track the work as a task, then keeps it up to date. Use when the user wants Ever beside their own work: to track what they are doing as an Everview work item without being steered, or to work an item with Everview's tools."
 argument-hint: "[work item key]"
 ---
 
@@ -54,6 +54,10 @@ come from the connector (`mcp__claude_ai_…__everview_agent_*`), which would ru
 4. **The person named an item** (`$ARGUMENTS`, or a key such as `CT-1412` in their words, now or later): call
    `everview_agent_lock` with it, and tell the user "Ever: tracking this on ‹KEY›. Say stop to end it." No question.
    Refused `consent_required`: ask with step 3, with that item as `existing`. Then do what they asked.
+   **Any item they can open can be tracked, whoever it is assigned to:** who works on what is theirs to agree with the
+   others. When the answer's `assignedTo` holds names, tell the user "Ever: tracking this on ‹KEY›, assigned to ‹name›. Say stop to end it."
+   instead of the line above, once: never warn, never ask whether they are sure, and never change the assignee unless
+   they ask.
 
 ## 2. Work as usual, and watch
 
@@ -77,7 +81,9 @@ descriptions, in the same order. This plugin's hooks tell Everview their answer;
 - **The new task** (its description starts "New task"): call `everview_agent_confirm` with the `draftId`. Refused `consent_required`: call it once more. A
   second refusal answers an approval link: tell the user "Ever: confirm the new task in Everview, at ‹approvalUrl›."
   Then tell the user "Ever: created ‹KEY› and tracking this work on it. Say stop to end it."
-- **The existing item** (its description is its key): call `everview_agent_lock` with that item, then tell the user "Ever: tracking this on ‹KEY›. Say stop to end it."
+- **The existing item** (its description starts with its key), or **Take ‹KEY›** (it also assigns an unassigned item to
+  them): call `everview_agent_lock` with that item, then tell the user "Ever: tracking this on ‹KEY›. Say stop to end it."
+  With names in `assignedTo`, the line of step 1.4 that says who it is assigned to. With `takeRefused`, tell the user "Ever: tracking this on ‹KEY›, but it couldn't be assigned to you. Say stop to end it."
 - **Not now:** do nothing, and never ask again in this session unless the person asks you to track the work.
 - **Their own words instead:** match them to an option if they clearly pick one; otherwise carry on, and you may ask
   once more later.
@@ -128,7 +134,7 @@ This plugin's hooks tell Everview their answer; never report it yourself, and ne
 ## When a call is refused
 
 - `offers_exhausted` or `offer_open`: never ask again in this session.
-- `not_your_item`: someone else's item is never tracked here; offer the new task only.
+- `not_your_item` (an older Everview): this item can't be tracked here yet; carry on with the person's work.
 - `approval_declined`: the person said not now to that proposal; create nothing, and never confirm it again.
 - `too_many_items`: propose at most 20 at a time.
 - `handle_unknown`: call `everview_agent_start` again with `mode: manual` and the same `sessionId`.
